@@ -106,6 +106,67 @@ namespace Studio {
         return {false, "Unavailable tool"};
     }
 
+    // Capture only the few values the toolbar needs. UI calls never hold the object lock.
+    void UpdateTimeline() {
+        std::wstring actor, clip;
+        int cursor = 0, count = 0;
+        bool paused = false;
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            for (const auto& binding : g_spriteSheetAnimatorState.actorBindings) {
+                auto* seq = FindAnimationSequenceMutable(binding.currentSequenceId);
+                if (!seq || seq->frames.empty()) continue;
+                actor = binding.actorId;
+                clip = seq->id;
+                count = static_cast<int>(seq->frames.size());
+                cursor = std::clamp(binding.frameCursor, 0, count-1);
+                paused = binding.previewPaused;
+                break;
+            }
+        }
+        static std::tuple<std::wstring,std::wstring,int,int,bool> previous{L"",L"",0,-1,false};
+        const auto current = std::make_tuple(actor,clip,cursor,count,paused);
+        if (current == previous) return;
+        previous = current;
+        if (!count) {
+            panel->SetStrip({{"sample","Try animation","opnode studio sample","local","strip"}}, -1);
+            return;
+        }
+        const auto target = Narrow(L" --id " + QuoteArg(actor) + L" --sequence " + QuoteArg(clip));
+        const int start = (cursor / BgeCellsPerPage) * BgeCellsPerPage;
+        std::vector<BgeUiActionViewModel> cells;
+        auto seek = [&](std::string caption, int index) {
+            const bool enabled = index >= 0 && index < count;
+            cells.push_back({"seek." + std::to_string(index+1),caption,
+                "actor animation seek" + target + " --frame " + std::to_string(index+1),"local","strip",enabled});
+        };
+        cells.push_back({"transport", paused ? "Play" : "Stop",
+            std::string("actor animation ") + (paused ? "play" : "pause") + target,"local","strip"});
+        seek("<",start - BgeCellsPerPage);
+        for (int i = start; i < start + BgeCellsPerPage; ++i)
+            seek(i < count ? std::to_string(i+1) : "-", i);
+        seek(">",start + BgeCellsPerPage);
+        panel->SetStrip(std::move(cells), 2 + cursor - start);
+    }
+
+    OpNode::Result SampleClip() {
+        if (!pathOpen) {
+            auto opened = PathTool("points");
+            if (!opened.ok) return opened;
+        }
+        std::wstring status;
+        auto image = std::filesystem::path(ExePath()).parent_path()
+            / L"../../../exports/sprites/templates/chasqui_base.side.stick-template.bmp";
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(image,ec)) return {false,"Sample sprite sheet unavailable"};
+        if (!Run(L"plugin import bge.piece.sprite-sheet-animator",status) ||
+            !Run(L"sprite-sheet create --id studio-sheet --image " + QuoteArg(image.lexically_normal().wstring())
+                + L" --columns 8 --rows 1 --frame-size 128x128",status) ||
+            !Run(L"animation-sequence create --id studio-walk --sheet studio-sheet --frames 0|1|2|3|4|5|6|7|6|5|4|3|2|1 --fps 8 --loop",status) ||
+            !Run(L"actor animation bind --id studio-runner --map 0:studio-walk",status)) return {false,Narrow(status)};
+        return {true,"Click a cell to pause there. Use < and > to change pages."};
+    }
+
     void Initialize() {
         if (!g_studioRequested || !CurrentProcessOwnsGameLoop() || !g_dearImGuiAdapter) return;
         auto& nodes = BgeRoleNodes();
@@ -127,6 +188,11 @@ namespace Studio {
         bind("save","Save map",false,[]{return PathTool("save");});
         bind("rocks","Space Rocks",true,Play);
         bind("advanced","Advanced  F10",true,[]{ Show(false); return OpNode::Result{true,"F10 returns to Studio"}; });
+        tools->BindAction("sample",[](OpNode&,const OpNode::Arguments& args) -> OpNode::Result {
+            if (!args.empty()) return {false,"Unexpected arguments"};
+            return SampleClip();
+        });
+        UpdateTimeline();
         Show(true);
     }
 }

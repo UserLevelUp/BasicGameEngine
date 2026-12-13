@@ -152,3 +152,25 @@ end
         end
     end
 end
+
+@testset "Timeline cell boundaries" begin
+    worker("dx11";extra=["--studio"]) do h,session,logtext,dir
+        @test sendcmd(h,"opnode studio sample")
+        @test sendcmd(h,"actor animation seek --id studio-runner --frame 11")
+        @test waitfor(() -> occursin("id=studio.seek.12 min=",logtext()))
+        @test occursin("frame 11/14 sprite 4 paused",logtext())
+        @test !sendcmd(h,"actor animation seek --id studio-runner --sequence stale --frame 1")
+        for n in [1,10,11,23]
+            frames = join([i%8 for i in 1:n],"|")
+            @test sendcmd(h,"animation-sequence create --id clip$n --sheet studio-sheet --frames $frames --fps 8 --loop")
+            @test sendcmd(h,"actor animation bind --id studio-runner --map 0:clip$n")
+            @test sendcmd(h,"actor animation seek --id studio-runner --frame $n")
+            @test occursin("frame $n/$n sprite $(n%8) paused",logtext())
+            @test !sendcmd(h,"actor animation seek --id studio-runner --frame $(n+1)")
+        end
+        @test sendcmd(h,"actor animation play --id studio-runner")
+        sleep(.35)
+        @test sendcmd(h,"actor animation pause --id studio-runner")
+        @test !occursin("frame 23/23",last(filter(l->startswith(l,"[Timeline]"),split(logtext(),'\n'))))
+    end
+end
