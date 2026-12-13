@@ -174,3 +174,20 @@ end
         @test !occursin("frame 23/23",last(filter(l->startswith(l,"[Timeline]"),split(logtext(),'\n'))))
     end
 end
+
+@testset "Studio exchange" begin
+    worker("dx11";extra=["--studio"]) do h,a,logtext,dir
+        worker("dx12";extra=["--studio"]) do other,b,otherlog,otherdir
+            @test sendcmd(h,"opnode studio.material state 1 112233 45")
+            @test !sendcmd(h,"opnode studio.material state 1 ffffff 90")
+            @test !sendcmd(h,"opnode studio.material state 2 ffffff 400")
+            @test sendcmd(other,"opnode studio.material state")
+            @test occursin("revision 1 #38bdb0",otherlog())
+            run(`$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__,"abandon-material.jl")) $a`)
+            @test sendcmd(h,"opnode studio.material state")
+            @test count("revision 2 #112233 spin 45",logtext()) == 2
+            @test sendcmd(h,"opnode studio.material state 2 445566 0")
+            @test occursin("revision 3 #445566 spin 0",logtext())
+        end
+    end
+end

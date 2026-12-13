@@ -1,5 +1,31 @@
 // Owned by the game worker's window thread. The view only sees action descriptors.
+#include "BgeMaterialExchange.h"
+#include <charconv>
 namespace Studio {
+    static BgeMaterialExchange exchange;
+
+    OpNode::Result Material(const OpNode::Arguments& args) {
+        BgeMaterial value;
+        if (!exchange.Read(value)) return {false,"Material busy or unavailable"};
+        if (!args.empty()) {
+            auto parse = [](const std::string& s, uint32_t& v, int base) {
+                auto end = s.data() + s.size();
+                auto r = std::from_chars(s.data(),end,v,base);
+                return r.ec == std::errc{} && r.ptr == end;
+            };
+            if (args.size() != 3 || !parse(args[0],value.revision,10) ||
+                args[1].size() != 6 || !parse(args[1],value.rgb,16) || !parse(args[2],value.spin,10))
+                return {false,"Expected revision, RGB hex and degrees per second"};
+            auto result = exchange.Commit(value);
+            if (result != BgeMaterialExchange::Update::Ok)
+                return {false,result == BgeMaterialExchange::Update::Stale ? "Stale material revision" : "Material update rejected"};
+            ++value.revision;
+        }
+        char text[96];
+        sprintf_s(text, "Material %u revision %u #%06x spin %u",value.id,value.revision,value.rgb,value.spin);
+        return {true,text};
+    }
+
     static auto panel = std::make_shared<BgeUiWindowMgr>();
     static bool pathOpen = false;
     static unsigned nextPoint = 1;
@@ -173,6 +199,12 @@ namespace Studio {
         auto tools = std::make_shared<OpNode>("Studio");
         nodes.Resolve("bge.game-loop")->AddChild(tools);
         nodes.RegisterId("studio",tools);
+        if (exchange.Open(g_sessionCliName,true)) {
+            auto material = std::make_shared<OpNode>("Preview material");
+            tools->AddChild(material);
+            nodes.RegisterId("studio.material",material);
+            material->BindAction("state",[](OpNode&, const OpNode::Arguments& args) { return Material(args); });
+        }
         panel->SetTitle("BGE Studio");
         panel->SetCompact(true);
         auto bind = [&](std::string id, std::string label, bool enabled, std::function<OpNode::Result()> fn) {

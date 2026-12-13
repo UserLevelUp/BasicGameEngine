@@ -66,3 +66,7 @@ Debug x64 build and 39 Julia checks passed. Posted a click at the rendered Add p
 ## timeline verification
 
 MSBuild Debug x64 and 68 Julia checks passed. The live worker resolved position 11 of 14 to sprite 4 and rendered the second page. Tests also bound 1, 10, 11 and 23 positions, rejected stale sequence IDs and out-of-range seeks, then resumed and paused. The strip previews the first bound actor. Sprite texture display remains DX11-specific.
+
+## exchange verification
+
+Debug x64 and 79 Julia checks passed. Two sessions on DX11 and DX12 maintained distinct material revisions. A third process verified the RGB payload and exited while owning the named mutex after partially writing the inactive slot. The next reader retained the committed value and a fresh edit succeeded. The ABI currently covers one preview material per session.
