@@ -2614,6 +2614,7 @@ private:
         courier.colorA = 1.0f;
         courier.shape = BgeObjectShape::Runner;
         courier.kind = BgeObjectKind::Player;
+        courier.velocityArrow = BgeVelocityArrow::Gameplay;
         // Runner is a directional shape; with zero heading AND zero velocity
         // it renders degenerate (invisible). The courier always carries a
         // non-zero travel facing (defaults "face right"), which tracks the

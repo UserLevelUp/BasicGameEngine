@@ -288,6 +288,10 @@ struct BgeSceneOverlayText {
     bool centered = false;
 };
 
+// The velocity stays available to physics in every mode. Only a deliberate
+// gameplay control can expose the arrow outside the scene editor.
+enum class BgeVelocityArrow : unsigned char { Editor, Off, Gameplay, SteerOnly };
+
 struct BgeObjectSlotState {
     bool visible = false;
     bool deleteMarked = false;
@@ -312,11 +316,20 @@ struct BgeObjectSlotState {
     BgeObjectRenderStyle renderStyle = BgeObjectRenderStyle::Filled;
     float outlineThickness = 2.0f;  // pixels; used when renderStyle == Outline
     bool spriteEnabled = false;
+    BgeVelocityArrow velocityArrow = BgeVelocityArrow::Editor;
     std::wstring spriteImagePath;
     float spriteU0 = 0.0f;
     float spriteV0 = 0.0f;
     float spriteU1 = 1.0f;
     float spriteV1 = 1.0f;
+
+    bool UsesGameplayArrow() const {
+        return velocityArrow == BgeVelocityArrow::Gameplay || velocityArrow == BgeVelocityArrow::SteerOnly;
+    }
+
+    bool HasVelocityArrow() const {
+        return visible && !isDeleted && velocityArrow != BgeVelocityArrow::Off;
+    }
 };
 
 struct BgeUfoViewMode {

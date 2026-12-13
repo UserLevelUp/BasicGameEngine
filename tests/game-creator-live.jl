@@ -8,8 +8,9 @@ include("designer-helpers.jl")
             @test !("Edit Layout..." in labels(section(h,"Game")))
             modal(h,"File","New Game...")
             dlg=editor(h)
+            # The child can exist before WM_INITDIALOG populates the title.
+            @test waitfor(()->readtext(child(dlg,52002))=="Orbit Rush")
             title=child(dlg,52002)
-            @test readtext(title)=="Orbit Rush"
             settext(title,"../bad")
             send(dlg,0x111,52007)
             @test occursin("title",readtext(child(dlg,52008)))

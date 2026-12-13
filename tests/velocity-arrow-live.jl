@@ -101,3 +101,107 @@ velocity(h) = (parse(Int,readtext(child(h,42004))), parse(Int,readtext(child(h,4
         end
     end
 end
+
+# A published game has no edit fields. Inspect the scene reported by the
+# worker, including whether a real ship receives its own input.
+function reported_motion(h, logtext)
+    @test sendcmd(h,"scene status")
+    row = last(collect(eachmatch(r"object slot=1 x=([^ ]+) y=([^ ]+) vx=([^ ]+) vy=([^ ]+)",logtext())))
+    Tuple(parse.(Float64,row.captures))
+end
+
+@testset "Game input ownership" begin
+    for renderer in (12,11)
+        @testset "DX$renderer" begin
+            worker(renderer;extra=["--player","--add-ball","--vector","200","0"]) do h,session,logtext,dir
+                @test reported_motion(h,logtext)==(180,180,200,0)
+                down(h,250,180)             # would be an invisible arrow tip
+                up(h,180,285)
+                down(h,180,180)
+                up(h,180,180)
+                for key in (Int('D'),0x26,0x26,Int('W'),Int('A'))
+                    send(h,0x100,key)
+                    send(h,0x101,key)
+                end
+                @test reported_motion(h,logtext)==(180,180,200,0)
+                @test !occursin("drag-vector",logtext())
+                @test !occursin("mouse-select",logtext())
+
+                @test sendcmd(h,"velocity-arrow steer")
+                down(h,250,180)
+                up(h,180,285)               # would be 300 if speed were editable
+                @test reported_motion(h,logtext)==(180,180,0,200)
+                @test sendcmd(h,"velocity-arrow play")
+                down(h,180,250)
+                up(h,215,180)
+                @test reported_motion(h,logtext)==(180,180,100,0)
+                @test sendcmd(h,"velocity-arrow off")
+                down(h,215,180)
+                up(h,180,285)
+                @test reported_motion(h,logtext)==(180,180,100,0)
+            end
+
+            worker(renderer) do h,session,logtext,dir
+                @test sendcmd(h,"plugin import bge.piece.vector-ship")
+                @test sendcmd(h,"player-ship create --id player_ship --shape vector-ship --lives lives --input-profile arrows-space --fire shot --hyperspace H")
+                @test sendcmd(h,"stop")
+                @test sendcmd(h,"vector 1 200 0")
+                x,y,vx,vy = reported_motion(h,logtext)
+                down(h,round(Int,x+70),round(Int,y))
+                up(h,round(Int,x),round(Int,y+100))
+                @test !occursin("drag-vector",logtext())
+                @test velocity(h)==(200,0)
+                send(h,0x100,0x26)
+                send(h,0x101,0x26)
+                @test occursin("[ShipInput] DOWN key=38",logtext())
+                @test readtext(child(h,42014))=="Translate 1x"
+            end
+        end
+    end
+end
+
+function arrow_menu(h)
+    edit=section(h,"Edit")
+    sub(edit,findfirst(==("Velocity arrow"),labels(edit))-1)
+end
+
+@testset "Per-object editor menu" begin
+    for renderer in (12,11)
+        @testset "DX$renderer" begin
+            worker(renderer) do h,session,logtext,dir
+                @test sendcmd(h,"add ball 1")
+                @test sendcmd(h,"vector 40 0")
+                @test action(arrow_menu(h),"Editor only").checked
+                send(h,0x111,action(arrow_menu(h),"Off").id)
+                @test action(arrow_menu(h),"Off").checked
+                down(h,194,180)
+                up(h,180,215)
+                @test velocity(h)==(40,0)
+                @test !occursin("drag-vector",logtext())
+                send(h,0x111,action(arrow_menu(h),"Play - direction only").id)
+                down(h,194,180)
+                up(h,180,215)
+                @test velocity(h)==(0,40)
+                send(h,0x111,action(arrow_menu(h),"Play - direction and speed").id)
+                down(h,180,194)
+                up(h,215,180)
+                @test velocity(h)==(100,0)
+                # Disabling an arrow during a captured drag cancels further edits.
+                down(h,215,180)
+                @test sendcmd(h,"menu run object.arrow.off")
+                up(h,180,215)
+                @test velocity(h)==(100,0)
+                @test sendcmd(h,"add ball 2")
+                @test action(arrow_menu(h),"Editor only").checked
+                stale=action(arrow_menu(h),"Play - direction and speed")
+                @test sendcmd(h,"select 1")
+                send(h,0x111,stale.id)
+                @test action(arrow_menu(h),"Off").checked
+                @test sendcmd(h,"menu run games.rocks")
+                @test !("Velocity arrow" in labels(section(h,"Edit")))
+                @test !sendcmd(h,"menu run object.arrow.play")
+                @test ccall((:IsWindowEnabled,"user32"),Cint,(HWND,),child(h,42006))==0
+            end
+        end
+    end
+end

@@ -1023,7 +1023,7 @@ void DirectX12BouncingBallRenderer::BuildBallVertices(BgeColorVertex* vertices, 
         }
     }
 
-    if (objectSelectionActive_ && slots_[selectedSlot_].visible && !slots_[selectedSlot_].isDeleted) {
+    if (objectSelectionActive_ && slots_[selectedSlot_].HasVelocityArrow()) {
         AddVectorArrow(vertices, vertexCount, slots_[selectedSlot_]);
     }
 

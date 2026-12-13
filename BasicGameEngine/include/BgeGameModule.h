@@ -90,6 +90,7 @@ BgeGameModule& BgeAsteroidGameModule();
 //
 //   unsigned int BgeGameModuleAbiVersion();
 //   BgeGameModule* CreateBgeGameModule();
-constexpr unsigned int BGE_GAME_MODULE_ABI_VERSION = 3;
+// v4 exposes the per-slot velocity arrow mode to hosted game modules.
+constexpr unsigned int BGE_GAME_MODULE_ABI_VERSION = 4;
 using BgeGameModuleAbiVersionFn = unsigned int (*)();
 using BgeCreateGameModuleFn = BgeGameModule* (*)();

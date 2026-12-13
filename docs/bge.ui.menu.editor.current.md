@@ -38,7 +38,7 @@ DX12 is the default. Add `--renderer dx11` to exercise DX11. Alt+N opens a tempo
 
 ## Steer a ball
 
-In **Basic Balls**, click the ball to select it. Hold the left mouse button on the white arrow tip, even inside the ball. Sweep to turn and pull farther out to go faster. You can keep steering during playback. Release to keep the last velocity.
+In **Basic Balls**, click the ball to select it. Hold the left mouse button on the white arrow tip, even inside the ball. Sweep to turn and pull farther out to go faster. You can keep steering during playback. Release to keep the last velocity. **Edit → Velocity arrow** controls whether this gesture is available to a player and whether it can change speed.
 
 For keyboard edits, stop playback and click the ball again. Use **↑/↓** to choose Translate, Resize or Rotate and **←/→** to change the step size. In Rotate, **A/D** turn the vector and **W/S** adjust speed. See [mouse and keyboard controls](bge.ui.menu.velocity.current.md) or open **Help → Keyboard controls**.
 

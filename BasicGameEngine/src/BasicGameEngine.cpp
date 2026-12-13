@@ -1942,6 +1942,7 @@ void AddObjectSlotStateLocked(int requestedSlotIndex)
 {
     int targetSlot = ResolveObjectAddTargetLocked(requestedSlotIndex);
     g_fuzzRevision.replace(targetSlot);
+    g_objectSlots[targetSlot].velocityArrow = BgeVelocityArrow::Editor;
     g_selectedObjectSlot = targetSlot;
     g_objectSlots[targetSlot].visible = true;
     g_objectSlots[targetSlot].deleteMarked = false;
@@ -9349,6 +9350,28 @@ void LogRuntimeSceneState()
 #include "../include/BgeFootfallHost.inl"
 #include "../include/BgeLevelRuntime.inl"
 
+// Caller owns ballConfigMutex. Use the same overlay policy for rendering,
+// mouse-down and each subsequent drag, including a change of game mid-drag.
+bool GameplayOwnsInputLocked()
+{
+    return g_playerRuntimeMode || g_activeGameModule != BgeActiveGameModule::None ||
+        (g_vectorShipActive && g_vectorShipState.active) || g_footfall || !g_levelFile.empty();
+}
+
+bool EditorSelectionAvailableLocked()
+{
+    if (GameplayOwnsInputLocked()) return false;
+    // The legacy vector extends far beyond the slow-motion Fuzzball overlay.
+    return !(FuzzHost::settings.group == g_activeObjectGroupIndex &&
+             (FuzzHost::settings.demo || FuzzHost::settings.debug) && FuzzHost::eligible());
+}
+
+bool ShowSelectionLocked(const BgeObjectSlotState& slot)
+{
+    return g_objectSelectionActive &&
+        (slot.UsesGameplayArrow() || EditorSelectionAvailableLocked());
+}
+
 void ApplyBallStateToRenderer()
 {
     bool animationRunning = false;
@@ -9365,10 +9388,7 @@ void ApplyBallStateToRenderer()
         PersistActiveObjectGroupLocked();
         animationRunning = g_ballAnimationRunning || g_steppingFrame;
         selectedSlot = g_selectedObjectSlot;
-        objectSelectionActive = g_objectSelectionActive;
-        // The legacy arrow projects .35 seconds, far beyond the slow-motion demo.
-        if (FuzzHost::settings.group == g_activeObjectGroupIndex && FuzzHost::eligible()
-            && (FuzzHost::settings.demo || FuzzHost::settings.debug)) objectSelectionActive = false;
+        objectSelectionActive = ShowSelectionLocked(g_objectSlots[selectedSlot]);
         objectSlots = g_objectSlots;
         BgeUpdateCollisionFlags(objectSlots);
         spriteSheets = g_spriteSheetAnimatorState.sheets;
@@ -9500,27 +9520,6 @@ void ApplyBallStateToRenderer()
             applySheetPolicyToRunnerLikeSlots(*sheet);
             applySpriteFrameToRunnerLikeSlots(*sheet, binding);
         }
-    }
-
-    // Player runtime is the published-game shell. Authoring UI
-    // (selection ring, vector arrow, slot labels) is for composing
-    // the game in the controller and would be noise in the final
-    // exe. Keep the underlying state intact; just hide the overlays.
-    if (g_playerRuntimeMode) {
-        objectSelectionActive = false;
-    }
-    // Also hide authoring overlays whenever the vector-ship game is live
-    // (in-engine play). The selection ring + velocity-arrow obscure the
-    // ship triangle and the arrow tracks velocity rather than heading,
-    // so it doesn't rotate when the stationary ship turns - the exact
-    // symptom Marc reported as "turn does nothing visually". Engine-neutral
-    // rule: if a vector-ship player owns the selected slot, the player is
-    // playing, not authoring - so the authoring chrome should get out of
-    // the way.
-    if (g_vectorShipActive && g_vectorShipState.active
-        && g_vectorShipState.slotIndex >= 0
-        && g_vectorShipState.slotIndex < BGE_OBJECT_SLOT_COUNT) {
-        objectSelectionActive = false;
     }
 
     if (g_directX11Renderer) {
@@ -9655,7 +9654,8 @@ void ResizeActiveRenderer()
 void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT>& objectSlots)
 {
     std::lock_guard<std::mutex> lock(ballConfigMutex);
-    if (!g_ballAnimationRunning && !g_steppingFrame) {
+    // Do not overwrite a newer UI edit with a tick from the previous snapshot.
+    if (g_rendererStateDirty || (!g_ballAnimationRunning && !g_steppingFrame)) {
         return;
     }
 
@@ -11110,6 +11110,36 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         return true;
     }
 
+    if (command == L"velocity-arrow") {
+        const auto arg = tokens.size() == 2 ? LowerArg(tokens[1]) : L"";
+        BgeVelocityArrow mode;
+        if (arg == L"off") mode = BgeVelocityArrow::Off;
+        else if (arg == L"editor") mode = BgeVelocityArrow::Editor;
+        else if (arg == L"play") mode = BgeVelocityArrow::Gameplay;
+        else if (arg == L"steer") mode = BgeVelocityArrow::SteerOnly;
+        else {
+            statusText = L"Use velocity-arrow off|editor|play|steer";
+            return false;
+        }
+        if (!CurrentProcessOwnsGameLoop()) return false;
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            auto& slot = g_objectSlots[g_selectedObjectSlot];
+            if (!g_objectSelectionActive || !slot.visible || slot.isDeleted) {
+                statusText = L"Select a visible object";
+                return false;
+            }
+            slot.velocityArrow = mode;
+            g_rendererStateDirty = true;
+            PersistActiveObjectGroupLocked();
+        }
+        statusText = L"Velocity arrow " + std::wstring(mode == BgeVelocityArrow::Off ? L"off" :
+            mode == BgeVelocityArrow::Editor ? L"in editor only" :
+            mode == BgeVelocityArrow::SteerOnly ? L"for direction only" : L"for direction and speed");
+        logCommand("velocity-arrow=" + Narrow(arg));
+        return true;
+    }
+
     if (command == L"vector" || command == L"velocity") {
         if (!CurrentProcessOwnsGameLoop()) {
             statusText = L"Vector commands run in bge.game-loop";
@@ -11412,9 +11442,11 @@ bool TryHandleObjectPress(HWND window, int x, int y)
     {
         // Resolve the topmost body and the selected arrow in the same frame.
         std::lock_guard<std::mutex> lock(ballConfigMutex);
+        const bool editor = EditorSelectionAvailableLocked();
         for (int index = BGE_OBJECT_SLOT_COUNT - 1; index >= 0; --index) {
             const auto& slot = g_objectSlots[index];
             if (!slot.visible || slot.isDeleted) continue;
+            if (!editor && !slot.UsesGameplayArrow()) continue;
             const float dx = x - slot.x;
             const float dy = y - slot.y;
             if (dx * dx + dy * dy <= slot.radius * slot.radius) {
@@ -11425,16 +11457,18 @@ bool TryHandleObjectPress(HWND window, int x, int y)
 
         const int selected = g_selectedObjectSlot;
         const auto& slot = g_objectSlots[selected];
-        if (g_objectSelectionActive && slot.visible && !slot.isDeleted && (hit < 0 || hit == selected)) {
+        if (ShowSelectionLocked(slot) && slot.HasVelocityArrow() && (hit < 0 || hit == selected)) {
             const float dx = x - (slot.x + slot.velocityX * BGE_VELOCITY_ARROW_SCALE);
             const float dy = y - (slot.y + slot.velocityY * BGE_VELOCITY_ARROW_SCALE);
             const bool nearTip = dx * dx + dy * dy <= 24.0f * 24.0f;
             // Modules can also pull from empty space inside the play area.
-            capture = nearTip || (hit < 0 && g_vectorDragConeActive.load());
+            capture = nearTip || (hit < 0 && slot.UsesGameplayArrow() && g_vectorDragConeActive.load());
             if (capture) {
                 g_vectorDrag = {selected, g_fuzzRevision.generation[selected], x, y, hit == selected};
             }
         }
+        // A playfield click must not change invisible editor selection.
+        if (!editor && hit < 0 && !capture) return true;
         if (hit >= 0) SelectObjectSlotStateLocked(hit);
     }
 
@@ -11466,11 +11500,22 @@ void UpdateVectorDrag(HWND window, int x, int y, bool release)
     if (!g_vectorDrag.pending) {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
         const auto& slot = g_objectSlots[target];
-        if (g_objectSelectionActive && g_selectedObjectSlot == target && slot.visible && !slot.isDeleted
-            && g_fuzzRevision.generation[target] == g_vectorDrag.generation) {
+        if (g_selectedObjectSlot == target && g_fuzzRevision.generation[target] == g_vectorDrag.generation
+            && ShowSelectionLocked(slot) && slot.HasVelocityArrow()) {
             velocityX = (x - slot.x) / BGE_VELOCITY_ARROW_SCALE;
             velocityY = (y - slot.y) / BGE_VELOCITY_ARROW_SCALE;
-            ClampVectorDragLocked(velocityX, velocityY);
+            if (slot.UsesGameplayArrow()) ClampVectorDragLocked(velocityX, velocityY);
+            if (slot.velocityArrow == BgeVelocityArrow::SteerOnly) {
+                const float length = std::hypot(velocityX, velocityY);
+                if (length > 0.001f) {
+                    const float scale = std::hypot(slot.velocityX, slot.velocityY) / length;
+                    velocityX *= scale;
+                    velocityY *= scale;
+                } else {
+                    velocityX = slot.velocityX;
+                    velocityY = slot.velocityY;
+                }
+            }
             ApplyObjectVectorStateLocked(velocityX, velocityY);
             applied = true;
         }
@@ -11799,6 +11844,11 @@ bool HandleEditorShortcutKey(HWND sourceWindow, WPARAM key)
         return false;
     }
 
+    if (key != VK_DELETE && key != L'Z' && key != L'z') return false;
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        if (GameplayOwnsInputLocked()) return false;
+    }
     if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && (key == L'Z' || key == L'z')) {
         std::wstring statusText;
         UndoLastDeleteAction(statusText);
@@ -11831,21 +11881,6 @@ bool HandleRendererKeyDown(WPARAM key)
     if (key == VK_ESCAPE) {
         HandleEscapeKey(g_hWnd);
         return true;
-    }
-
-    if (g_editMode == BgeEditMode::Resolution) {
-        if (key == L'W' || key == L'D') {
-            std::wstring statusText;
-            StepGameClientResolution(1, statusText);
-            SetCommandStatus(statusText);
-            return true;
-        }
-        if (key == L'A' || key == L'S') {
-            std::wstring statusText;
-            StepGameClientResolution(-1, statusText);
-            SetCommandStatus(statusText);
-            return true;
-        }
     }
 
     BgeActiveGameModule activeGame = CurrentActiveGameModule();
@@ -11904,6 +11939,28 @@ bool HandleRendererKeyDown(WPARAM key)
 
     if (HandleBgeVectorShipKeyDown(key)) {
         return true;
+    }
+
+    // A game's own controls get first refusal. Unbound play keys never
+    // fall through to the object editor, even when the game is paused.
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        if (GameplayOwnsInputLocked()) return false;
+    }
+
+    if (g_editMode == BgeEditMode::Resolution) {
+        if (key == L'W' || key == L'D') {
+            std::wstring statusText;
+            StepGameClientResolution(1, statusText);
+            SetCommandStatus(statusText);
+            return true;
+        }
+        if (key == L'A' || key == L'S') {
+            std::wstring statusText;
+            StepGameClientResolution(-1, statusText);
+            SetCommandStatus(statusText);
+            return true;
+        }
     }
 
     int keyboardSlot = ObjectSlotIndexFromNumberKey(key);
@@ -12188,7 +12245,8 @@ std::wstring MappingWindowText()
     text << L"  Sweep to turn. Pull out to speed up or in to slow down.\r\n";
     text << L"  Release to keep the velocity. You can drag during playback.\r\n";
     text << L"  At zero speed, drag from the center.\r\n";
-    text << L"  For keys, stop and click the ball. Up/Down cycle modes.\r\n";
+    text << L"  Edit > Velocity arrow sets mouse control for the selected object.\r\n";
+    text << L"  For edit keys, stop and click the ball. Up/Down cycle modes.\r\n";
     text << L"  Left/Right change the step size. In Translate, WASD moves the ball.\r\n";
     text << L"  In Resize, W/D grow and A/S shrink the ball.\r\n";
     text << L"  In Rotate, A/D turn and W/S increase or decrease speed.\r\n\r\n";
@@ -13941,6 +13999,7 @@ void SyncBallControls()
     bool enabled = CurrentProcessOwnsGameLoop();
     bool soundEnabled = CurrentProcessOwnsSoundLoop();
     bool commandEnabled = enabled || soundEnabled;
+    bool editing = false;
     BgeObjectSlotState selectedSlot;
     int selectedSlotIndex = 0;
     int activeGroupIndex = 0;
@@ -13955,6 +14014,7 @@ void SyncBallControls()
         activeGroupIndex = g_activeObjectGroupIndex;
         mainPlayerGroupIndex = g_mainPlayerGroupIndex;
         mainPlayerSlot = g_mainPlayerSlot;
+        editing = enabled && !GameplayOwnsInputLocked();
         objectSelectionActive = g_objectSelectionActive;
         selectedSlotIndex = g_selectedObjectSlot;
         selectedSlot = g_objectSlots[selectedSlotIndex];
@@ -14027,25 +14087,11 @@ void SyncBallControls()
 
     HWND controls[] = {
         g_rendererCombo,
-        g_addBallButton,
         g_startAnimationButton,
         g_stopAnimationButton,
         g_loadBackgroundButton,
         g_openMappingButton,
         g_openSpriteManagerButton,
-        g_editModeStatus,
-        g_velocityXEdit,
-        g_velocityYEdit,
-        g_applyVectorButton,
-        g_colorREdit,
-        g_colorGEdit,
-        g_colorBEdit,
-        g_applyColorButton,
-        g_objectGroupCombo,
-        g_addObjectGroupButton,
-        g_ghostGroupCombo,
-        g_toggleGhostButton,
-        g_setPlayerButton,
         g_playerStatus,
         g_gameHudStatus,
         g_selectedGameCombo,
@@ -14066,8 +14112,16 @@ void SyncBallControls()
     }
     if (g_commandEdit) EnableWindow(g_commandEdit, commandEnabled);
     if (g_runCommandButton) EnableWindow(g_runCommandButton, commandEnabled);
+    HWND editorControls[] = {
+        g_addBallButton, g_editModeStatus, g_velocityXEdit, g_velocityYEdit, g_applyVectorButton,
+        g_colorREdit, g_colorGEdit, g_colorBEdit, g_applyColorButton, g_objectGroupCombo,
+        g_addObjectGroupButton, g_ghostGroupCombo, g_toggleGhostButton, g_setPlayerButton
+    };
+    for (HWND control : editorControls) {
+        if (control) EnableWindow(control, editing);
+    }
     for (HWND control : g_objectSlotButtons) {
-        if (control) EnableWindow(control, enabled);
+        if (control) EnableWindow(control, editing);
     }
     for (HWND control : g_soundSlotButtons) {
         if (control) EnableWindow(control, soundEnabled);

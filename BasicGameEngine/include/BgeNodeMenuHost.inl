@@ -20,6 +20,8 @@ struct Context {
     bool marked = false, undo = false, pending = false;
     bool playing = false, selected = false, any = false, basic = false;
     bool physics = false, debug = false, wall = false;
+    bool canEditArrow = false;
+    BgeVelocityArrow arrow = BgeVelocityArrow::Editor;
     int slot = -1, group = -1;
     unsigned generation = 0;
     BgeActiveGameModule game = BgeActiveGameModule::None;
@@ -127,7 +129,7 @@ void Refresh() {
         std::lock_guard<std::mutex> guard(ballConfigMutex);
         next.game = g_activeGameModule;
         next.playing = g_ballAnimationRunning;
-        next.basic = FuzzHost::eligible();
+        next.basic = !GameplayOwnsInputLocked() && FuzzHost::eligible();
         next.physics = next.basic && FuzzHost::settings.group == g_activeObjectGroupIndex;
         next.debug = next.physics && FuzzHost::settings.debug;
         next.wall = next.physics && FuzzHost::settings.wall.half.x > 0;
@@ -140,6 +142,8 @@ void Refresh() {
             const auto& object = g_objectSlots[next.slot];
             next.selected = object.visible && !object.isDeleted;
             next.marked = object.deleteMarked;
+            next.canEditArrow = next.selected && EditorSelectionAvailableLocked();
+            next.arrow = object.velocityArrow;
             next.generation = g_fuzzRevision.generation[next.slot];
         }
     }
@@ -246,6 +250,20 @@ void Simulation() {
     mode("translate","Move",BgeEditMode::Translate);
     mode("resize","Resize",BgeEditMode::Resize);
     mode("rotate","Rotate",BgeEditMode::Rotate);
+
+    // consumer: bge.ui.menu.velocity
+    auto arrow = [&](std::string key, std::string label, BgeVelocityArrow value) {
+        Command(object, {"object.arrow."+key, "Velocity arrow", label}, "velocity-arrow "+key,
+            [value](Item& i) {
+                i.visible = state.canEditArrow;
+                i.checked = state.arrow == value;
+                i.target = state.selection;
+            });
+    };
+    arrow("off", "Off", BgeVelocityArrow::Off);
+    arrow("editor", "Editor only", BgeVelocityArrow::Editor);
+    arrow("steer", "Play - direction only", BgeVelocityArrow::SteerOnly);
+    arrow("play", "Play - direction and speed", BgeVelocityArrow::Gameplay);
 
     auto physics = Group(scene, "Fuzzball");
     Command(physics, {"physics.demo", "Physics", "New marble demo"}, "fuzzball demo", basic);
@@ -403,6 +421,7 @@ std::string Section(const std::string& group) {
     for (const auto& entry : sections) if (entry.second == group) return group;
     if (g_isController) for (const auto& spec : kControllerArtifacts)
         if (group == Narrow(spec.displayName)) return "Window";
+    if (group == "Velocity arrow") return "Edit";
     if (group == "Space Rocks" || group == "Inti") return "Game";
     return "Tools";
 }
