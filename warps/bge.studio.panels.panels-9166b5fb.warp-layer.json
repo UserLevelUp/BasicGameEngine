@@ -1,0 +1,21 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "panels",
+  "contract_hash": "contract:bge.studio.panels:v1",
+  "attempt_id": "panels-9166b5fb",
+  "result_state": "accepted",
+  "result_hash": "tree:9166b5fb4b9808382082ace4a42ba25aa21bebe3",
+  "evidence": {
+    "dock": [
+      "docs/bge.studio.current.md"
+    ],
+    "focus": [
+      "docs/bge.studio.current.md"
+    ],
+    "restart": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

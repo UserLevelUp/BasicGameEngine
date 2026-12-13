@@ -27,6 +27,44 @@ namespace Studio {
     }
 
     static auto panel = std::make_shared<BgeUiWindowMgr>();
+    static BgeMaterialPanel materialPanel;
+    static HANDLE detached = nullptr;
+    static bool panelWanted = false;
+
+    void DisplayMaterial() {
+        if (!materialPanel.window && !materialPanel.Create(g_hWnd,exchange)) return;
+        materialPanel.Layout(g_hWnd);
+        ShowWindow(materialPanel.window,SW_SHOWNA);
+        SetFocus(g_hWnd);
+    }
+
+    void CheckPanel() {
+        if (!detached || WaitForSingleObject(detached,0) == WAIT_TIMEOUT) return;
+        CloseHandle(detached);
+        detached = nullptr;
+        if (g_studioVisible && panelWanted) {
+            DisplayMaterial();
+            LogRendererMessage(GetFocus() == g_hWnd ? "[Studio] focus restored" : "[Studio] focus elsewhere");
+        }
+        LogRendererMessage("[Studio] material docked");
+    }
+
+    void Detach() {
+        if (!panelWanted || detached || !materialPanel.window) return;
+        auto cmd = QuoteArg(ExePath()) + L" --material-panel " + std::to_wstring(g_currentPid)
+            + L" --session " + QuoteArg(g_sessionCliName);
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(ExePath().c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process)) {
+            panel->SetHint("Unable to detach the material editor");
+            return;
+        }
+        detached = process.hProcess;
+        CloseHandle(process.hThread);
+        ShowWindow(materialPanel.window,SW_HIDE);
+        LogRendererMessage("[Studio] material pid=" + std::to_string(process.dwProcessId));
+    }
+
     static bool pathOpen = false;
     static unsigned nextPoint = 1;
     static HMENU menu = nullptr;
@@ -47,8 +85,10 @@ namespace Studio {
                 return TRUE;
             }, 0);
             SetMenu(g_hWnd, nullptr);
+            if (panelWanted && !detached) DisplayMaterial();
             g_dearImGuiAdapter->SetWindowManager(panel);
         } else {
+            if (materialPanel.window) ShowWindow(materialPanel.window,SW_HIDE);
             g_dearImGuiAdapter->SetVisible(false);
             g_dearImGuiAdapter->SetWindowManager(g_uiWindowManager);
             SetMenu(g_hWnd, menu);
@@ -102,7 +142,7 @@ namespace Studio {
                 !Run(L"inti map create studio-path " + QuoteArg(bg.lexically_normal().wstring()), status))
                 return {false, Narrow(status)};
             pathOpen = true;
-            for (auto id : {"link","cancel","save"}) panel->SetEnabled(id, true);
+            for (auto id : {"link","save"}) panel->SetEnabled(id, true);
         }
         if (g_authorPlacement.toolId == L"point") nextPoint = g_authorPlacement.nextOrdinal;
         if (tool == "points") {
@@ -216,7 +256,14 @@ namespace Studio {
         };
         bind("points","Add points",true,[]{return PathTool("points");});
         bind("link","Connect",false,[]{return PathTool("link");});
-        bind("cancel","Cancel",false,[]{return PathTool("cancel");});
+        bind("material","Material",nodes.Resolve("studio.material") != nullptr,[]() -> OpNode::Result {
+            if (detached) return {true,"Use Dock in the material window to return"};
+            panelWanted = !panelWanted;
+            if (panelWanted) DisplayMaterial();
+            else if (materialPanel.window) ShowWindow(materialPanel.window,SW_HIDE);
+            return {true, panelWanted ? "Choose a color or detach the editor. Esc cancels point placement." : "Material panel hidden"};
+        });
+        tools->BindAction("cancel",[](OpNode&, const OpNode::Arguments&) { return PathTool("cancel"); });
         bind("save","Save map",false,[]{return PathTool("save");});
         bind("rocks","Space Rocks",true,Play);
         bind("advanced","Advanced  F10",true,[]{ Show(false); return OpNode::Result{true,"F10 returns to Studio"}; });

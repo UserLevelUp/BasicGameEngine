@@ -53,7 +53,7 @@ Debug x64 built. VSTest filtered to OpNode passed 14/14 including cycle, invalid
 
 From the checkout, build `BasicGameEngine.sln` with Debug x64, then run `BasicGameEngine\x64\Debug\BasicGameEngine.exe --studio`. Keep the IntiGame DLL beside the executable. Launching without the flag preserves the controller.
 
-Choose **Add points** and click twice in the viewport. Choose **Connect** and click those points in order. **Cancel** or Escape stops placement. **Save map** writes a new .intimap under the working directory's authoring folder. The starter uses the repository's sample background. **Space Rocks** opens the existing recipe in another process. Press Enter in that window. **F10** switches between Studio and the advanced controls.
+Choose **Add points** and click twice in the viewport. Choose **Connect** and click those points in order. Escape stops placement. **Save map** writes a new .intimap under the working directory's authoring folder. The starter uses the repository's sample background. **Space Rocks** opens the existing recipe in another process. Press Enter in that window. **F10** switches between Studio and the advanced controls.
 
 After building, run `julia tests/studio-live.jl` on an interactive desktop. The test briefly positions its own windows over the desktop, moves and restores the pointer, and posts input to its own windows. It plays three quiet tones. Use an idle desktop during the test.
 
@@ -70,3 +70,7 @@ MSBuild Debug x64 and 68 Julia checks passed. The live worker resolved position 
 ## exchange verification
 
 Debug x64 and 79 Julia checks passed. Two sessions on DX11 and DX12 maintained distinct material revisions. A third process verified the RGB payload and exited while owning the named mutex after partially writing the inactive slot. The next reader retained the committed value and a fresh edit succeeded. The ABI currently covers one preview material per session.
+
+## panels verification
+
+Debug x64 built and 100 Julia checks passed. The editor changed color, detached, committed from another process and docked twice, preserving the revision and returning keyboard focus. Tested Dock and ordinary window close. Per-monitor DPI handlers are in place. Physical mixed-DPI monitor changes have not been verified and remain an integration check. Material replaces Cancel on the toolbar. Escape cancels placement.

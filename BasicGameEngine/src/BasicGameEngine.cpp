@@ -75,6 +75,8 @@ std::unique_ptr<BgeDearImGuiAdapter> g_dearImGuiAdapter;
 std::shared_ptr<BgeUiWindowMgr> g_uiWindowManager = BgeUiWindowMgr::CreateWorkbench();
 std::shared_ptr<BgeUiThemeMgr> g_uiThemeManager = std::make_shared<BgeUiThemeMgr>();
 std::shared_ptr<BgeUiWindowMgr> g_uiSecondaryWindow;
+#include "../include/BgeMaterialPanel.h"
+DWORD g_materialHost = 0;
 bool g_studioRequested = false;
 bool g_studioVisible = false;
 namespace Studio { void Initialize(); void Show(bool); void Hint(const std::wstring&); }
@@ -1211,6 +1213,31 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     InitializeObjectSlots();
     LoadConfig();  // Pass A: read bge.toml (toggles diagnostics; defaults preserved if absent)
     ParseRuntimeArgs();
+    if (g_studioRequested || g_materialHost) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (g_materialHost) {
+        HANDLE parent = OpenProcess(SYNCHRONIZE,FALSE,g_materialHost);
+        if (!parent) return 2;
+        BgeMaterialExchange channel;
+        BgeMaterialPanel tool;
+        if (!channel.Open(g_sessionCliName,false) || !tool.Create(nullptr,channel)) {
+            CloseHandle(parent);
+            return 3;
+        }
+        ShowWindow(tool.window,SW_SHOW);
+        MSG msg{};
+        while (GetMessageW(&msg,nullptr,0,0) > 0) {
+            if (WaitForSingleObject(parent,0) != WAIT_TIMEOUT) {
+                DestroyWindow(tool.window);
+                break;
+            }
+            if (!IsDialogMessageW(tool.window,&msg)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        CloseHandle(parent);
+        return 0;
+    }
     InitializeObjectGroups();
 
     // Try to create a new instance mutex
@@ -1295,6 +1322,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (g_studioVisible && msg.message == WM_KEYDOWN && msg.hwnd != g_hWnd &&
+            (msg.wParam == VK_SPACE || msg.wParam == VK_RETURN) && GetAncestor(msg.hwnd,GA_ROOT) == g_hWnd) {
+            if (!(msg.lParam & (1LL << 30))) SendMessageW(msg.hwnd,BM_CLICK,0,0);
+            continue;
+        }
         if (g_studioRequested && GetAncestor(msg.hwnd, GA_ROOT) == g_hWnd) {
             if ((msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.wParam == VK_F10) {
                 if (!(msg.lParam & (1LL << 30))) Studio::Show(!g_studioVisible);
@@ -7206,6 +7238,7 @@ void ParseRuntimeArgs()
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
         if (arg == L"--studio") g_studioRequested = true;
+        else if (arg == L"--material-panel" && i+1 < argc) g_materialHost = wcstoul(argv[++i],nullptr,10);
         else if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
             g_playerRuntimeMode = true;
         }
@@ -13159,7 +13192,10 @@ void CreateBallControls(HWND hWnd)
 
 void LayoutBallControls(HWND hWnd)
 {
-    if (g_studioVisible) return;
+    if (g_studioVisible) {
+        if (Studio::materialPanel.window) Studio::materialPanel.Layout(hWnd);
+        return;
+    }
     if (g_playerRuntimeMode) {
         return;
     }
@@ -14524,8 +14560,19 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     }
     break;
 
+    case WM_DPICHANGED:
+        if (g_studioRequested) {
+            auto r = reinterpret_cast<RECT*>(lParam);
+            SetWindowPos(hWnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOACTIVATE|SWP_NOZORDER);
+            return 0;
+        }
+        return DefWindowProcW(hWnd,message,wParam,lParam);
+    case BgeMaterialPanel::Toggle:
+        if (g_studioVisible) Studio::Detach();
+        return 0;
     case BGE_FRAME_READY:
         if (g_dearImGuiAdapter) g_dearImGuiAdapter->DispatchSubmittedActions();
+        if (g_studioRequested) Studio::CheckPanel();
         if (g_studioVisible) Studio::UpdateTimeline();
         if (!g_playerRuntimeMode) statusBarMgr.Update();
         g_frameNotificationPending = false;
