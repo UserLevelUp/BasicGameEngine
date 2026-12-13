@@ -54,7 +54,42 @@ void Attach(HWND window) {
     DrawMenuBar(window);
 }
 
+// Take one bounded registry snapshot for the whole controller menu. Never
+// call a window or inspect a process with the coordination mutex held.
+static std::map<std::wstring,WorkerSnapshot> workers;
+static bool registryReady = false;
+
+void RefreshWorkers() {
+    registryReady = false;
+    workers.clear();
+    if (!g_sharedData || !EnsureCoordMutex()) return;
+    std::array<SharedWorkerData,BGE_MAX_WORKERS> entries{};
+    {
+        CoordLock lock(g_coordMutex, 10);
+        if (!lock.locked()) return;
+        std::copy_n(g_sharedData->workers,entries.size(),entries.begin());
+    }
+    const auto now = GetTickCount64();
+    for (const auto& entry : entries) {
+        if (!entry.pid || !IsProcessAlive(entry.pid)) continue;
+        auto& value = workers[std::wstring(entry.name, wcsnlen(entry.name, std::size(entry.name)))];
+        if (value.running) continue;
+        value.running = true;
+        value.pid = entry.pid;
+        value.heartbeatAgeMs = now >= entry.heartbeatTick ? now - entry.heartbeatTick : 0;
+        value.window = FindWindowForProcess(entry.pid);
+        value.windowVisible = value.window && IsWindowVisible(value.window);
+    }
+    registryReady = true;
+}
+
+WorkerSnapshot Worker(const std::wstring& role) {
+    auto it = workers.find(role);
+    return it == workers.end() ? WorkerSnapshot{} : it->second;
+}
+
 void Refresh() {
+    if (g_isController) { RefreshWorkers(); return; }
     if (!root || !CurrentProcessOwnsGameLoop()) return;
     Context next;
     {
@@ -101,17 +136,17 @@ void Controller() {
     Command(windows, {"session.history", "Tools", "Command history"}, "history");
     Command(windows, {"session.rocks", "Game", "Load Space Rocks"}, "asteroids");
     Command(windows, {"session.new", "File", "Start game loop"}, "launch game-loop",
-            [](Item& i){ i.visible = !GetWorkerSnapshot(L"bge.game-loop").running; });
+            [](Item& i){ i.visible = registryReady && !Worker(L"bge.game-loop").running; });
     for (const auto& spec : kControllerArtifacts) {
         const std::string role = Narrow(spec.role), label = Narrow(spec.displayName);
         auto worker = Group(windows, role);
         const auto describe = [role](Item& item) {
-            auto snapshot = GetWorkerSnapshot(WidenUtf8(role));
+            auto snapshot = Worker(WidenUtf8(role));
             item.target = std::to_string(snapshot.pid);
             item.enabled = snapshot.running && snapshot.window && snapshot.heartbeatAgeMs < 5000;
         };
         Command(worker, {role+".launch", label, "Launch"}, "launch "+role, [role](Item& i) {
-            i.visible = !GetWorkerSnapshot(WidenUtf8(role)).running;
+            i.visible = registryReady && !Worker(WidenUtf8(role)).running;
         });
         Command(worker, {role+".open", label, "Show window"}, "inspect "+role, [describe](Item& i) {
             describe(i);
@@ -123,7 +158,7 @@ void Controller() {
         });
         if (role == "bge.game-loop") {
             Command(worker, {"worker.menu", label, "Open active tools"}, role+": menu open",
-                    [describe](Item& i) { describe(i); i.visible = i.enabled; });
+                    [describe](Item& i) { describe(i); i.visible = i.enabled && Worker(L"bge.game-loop").windowVisible; });
         }
     }
 }

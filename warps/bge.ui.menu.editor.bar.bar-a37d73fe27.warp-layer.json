@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.menu.editor",
+  "slice_id": "bar",
+  "contract_hash": "contract:bge.ui.menu.editor.bar:v1",
+  "attempt_id": "bar-a37d73fe27",
+  "result_state": "accepted",
+  "result_hash": "tree:a37d73fe27d04f4047f8bdeffa8bc912b929fe93",
+  "evidence": {
+    "bar": [
+      "docs/bge.ui.menu.editor.current.md"
+    ]
+  },
+  "reason": null
+}

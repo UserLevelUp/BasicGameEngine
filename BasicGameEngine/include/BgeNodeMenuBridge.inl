@@ -18,7 +18,7 @@ bool Publish(HWND controller) {
     GetWindowThreadProcessId(controller,&pid);
     if (!pid || !EnsureCoordMutex()) return false;
     {
-        CoordLock guard(g_coordMutex);
+        CoordLock guard(g_coordMutex, 10);
         if (!guard.locked() || pid != g_sharedData->controllerPid) return false;
     }
     Refresh();
@@ -68,7 +68,7 @@ bool Receive(HWND worker,const COPYDATASTRUCT& data) {
 
 void AppendWorker(std::vector<Item>& list) {
     if (!g_isController || expecting) return;
-    const auto worker = GetWorkerSnapshot(L"bge.game-loop");
+    const auto worker = Worker(L"bge.game-loop");
     if (!worker.running || !worker.window || worker.heartbeatAgeMs >= 5000) return;
     received.clear();
     expecting = worker.window;

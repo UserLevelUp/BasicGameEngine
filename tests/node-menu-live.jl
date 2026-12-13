@@ -174,3 +174,28 @@ end
         end
     end
 end
+
+function inmenu(h)
+    info=zeros(UInt32,18)
+    info[1]=sizeof(info)
+    tid=ccall((:GetWindowThreadProcessId,"user32"),UInt32,(HWND,HWND),h,C_NULL)
+    ok=ccall((:GetGUIThreadInfo,"user32"),Cint,(UInt32,Ptr{UInt32}),tid,info)
+    ok!=0 && info[2]&4!=0
+end
+@testset "Player and compact editor isolation" begin
+    worker(12;extra=["--player"]) do h,session,logtext,dir
+        @test bar(h)==C_NULL
+        @test !sendcmd(h,"menu list")
+    end
+    studio=isfile(joinpath(root,"BasicGameEngine","include","BgeStudio.inl"))
+    worker(12;extra=[studio ? "--studio" : "--authoring-ui"]) do h,session,logtext,dir
+        @test bar(h)==C_NULL
+        @test sendcmd(h,"menu list")
+        @test occursin(studio ? "studio.points" : "workspace.scene.add", logtext())
+        ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),h,0x104,UInt('N'),1<<29)
+        @test timedwait(()->inmenu(h),3)==:ok
+        ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),h,0x1f,0,0)
+        @test timedwait(()->!inmenu(h),3)==:ok
+        @test sendcmd(h,"menu list")
+    end
+end
