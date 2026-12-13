@@ -49,6 +49,7 @@
 #include "../include/BgeVectorShipPluginOperation.h"
 #include "../include/BasicGameRoleOperation.h"
 #include "../include/DirectX11BouncingBallOperation.h"
+#include "../include/BgeFuzzball.h"
 #include "../include/DirectX11BouncingBallRenderer.h"
 #include "../include/DirectX12BouncingBallRenderer.h"
 
@@ -518,7 +519,10 @@ std::unique_ptr<DirectX12BouncingBallRenderer> g_directX12Renderer;
 // its own mutex because modules push it while holding ballConfigMutex.
 std::vector<BgeColorVertex> g_sceneGeometry;
 std::mutex g_sceneGeometryMutex;
-std::atomic<BgeRendererApi> g_rendererApi = BgeRendererApi::DirectX11;
+std::atomic<BgeRendererApi> g_rendererApi = BgeRendererApi::DirectX12;
+bool BgeUsesDx12() { return g_rendererApi.load()==BgeRendererApi::DirectX12; }
+bool g_fuzzDemoRequested = false;
+bge::fuzz::Revision<BGE_OBJECT_SLOT_COUNT> g_fuzzRevision;
 bool g_ballAdded = false;
 bool g_ballAnimationRunning = false;
 bool g_rendererStateDirty = false;
@@ -1296,6 +1300,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     BootstrapRoleOpNode();
     Studio::Initialize();
     InitializeSelectedRenderer(g_hWnd);
+    if (g_fuzzDemoRequested) {
+        std::wstring status;
+        ExecuteCommandText(L"fuzzball demo", status);
+        LogRendererMessage("[bge.physics.fuzzball] " + Narrow(status));
+        SyncBallControls();
+    }
     ProcessPlayerRuntimeAutomation();
     LogRuntimeSceneState();
 
@@ -1514,6 +1524,7 @@ void RefreshObjectGroupGlobalsLocked()
     g_activeObjectGroupIndex = (std::max)(0, (std::min)(g_activeObjectGroupIndex, static_cast<int>(g_objectGroups.size()) - 1));
     BgeObjectGroupState& activeGroup = g_objectGroups[static_cast<size_t>(g_activeObjectGroupIndex)];
     activeGroup.selectedObjectSlot = (std::max)(0, (std::min)(activeGroup.selectedObjectSlot, BGE_OBJECT_SLOT_COUNT - 1));
+    for (unsigned i=0; i<g_objectSlots.size(); ++i) g_fuzzRevision.replace(i);
     g_objectSlots = activeGroup.slots;
     g_selectedObjectSlot = activeGroup.selectedObjectSlot;
     g_objectSelectionActive = activeGroup.objectSelectionActive;
@@ -1523,6 +1534,7 @@ void RefreshObjectGroupGlobalsLocked()
 
 void PersistActiveObjectGroupLocked()
 {
+    ++g_fuzzRevision.scene;
     if (g_objectGroups.empty() || g_activeObjectGroupIndex < 0 || g_activeObjectGroupIndex >= static_cast<int>(g_objectGroups.size())) {
         return;
     }
@@ -1752,6 +1764,7 @@ bool CommitMarkedObjectDeletes(std::wstring& statusText)
         for (const auto& snapshot : entry.objectSnapshots) {
             BgeObjectSlotState& slot = g_objectSlots[snapshot.slotIndex];
             slot.deleteMarked = false;
+            g_fuzzRevision.replace(snapshot.slotIndex);
             slot.isDeleted = true;
             slot.visible = false;
             ++deletedCount;
@@ -1883,6 +1896,7 @@ int ResolveObjectAddTargetLocked(int requestedSlotIndex)
 void AddObjectSlotStateLocked(int requestedSlotIndex)
 {
     int targetSlot = ResolveObjectAddTargetLocked(requestedSlotIndex);
+    g_fuzzRevision.replace(targetSlot);
     g_selectedObjectSlot = targetSlot;
     g_objectSlots[targetSlot].visible = true;
     g_objectSlots[targetSlot].deleteMarked = false;
@@ -7238,6 +7252,12 @@ void ParseRuntimeArgs()
 
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
+        if (arg == L"--fuzzball-demo") {
+            g_fuzzDemoRequested = true;
+            g_workerRoleRequested = true;
+            g_workerName = L"bge.game-loop";
+            continue;
+        }
         if (arg == L"--studio") g_studioRequested = true;
         else if (arg == L"--material-panel" && i+1 < argc) g_materialHost = wcstoul(argv[++i],nullptr,10);
         else if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
@@ -9271,6 +9291,8 @@ void LogRuntimeSceneState()
     }
 }
 
+#include "../include/BgeFuzzballHost.inl"
+
 void ApplyBallStateToRenderer()
 {
     bool animationRunning = false;
@@ -9288,6 +9310,9 @@ void ApplyBallStateToRenderer()
         animationRunning = g_ballAnimationRunning || g_steppingFrame;
         selectedSlot = g_selectedObjectSlot;
         objectSelectionActive = g_objectSelectionActive;
+        // The legacy arrow projects .35 seconds, far beyond the slow-motion demo.
+        if (FuzzHost::settings.group == g_activeObjectGroupIndex && FuzzHost::eligible()
+            && (FuzzHost::settings.demo || FuzzHost::settings.debug)) objectSelectionActive = false;
         objectSlots = g_objectSlots;
         BgeUpdateCollisionFlags(objectSlots);
         spriteSheets = g_spriteSheetAnimatorState.sheets;
@@ -9469,6 +9494,7 @@ void ApplyBallStateToRenderer()
             std::lock_guard<std::mutex> lock(g_sceneGeometryMutex);
             sceneGeometry = g_sceneGeometry;
         }
+        FuzzHost::draw(sceneGeometry);
         if (g_directX11Renderer) {
             g_directX11Renderer->SetSceneGeometry(sceneGeometry);
         }
@@ -9493,6 +9519,7 @@ void ApplyBallStateToRenderer()
     std::vector<BgeSceneOverlayText> overlays = BuildScoreboardOverlays(scoreboard, counters, viewport);
     std::vector<BgeSceneOverlayText> titleOverlays = BuildTitleScreenOverlays(titleScreen, viewport);
     overlays.insert(overlays.end(), titleOverlays.begin(), titleOverlays.end());
+    FuzzHost::caption(overlays, viewport);
     ApplySceneOverlayTextToRenderer(overlays);
 }
 
@@ -9583,10 +9610,14 @@ void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT
 
 void TickActiveRenderer(double deltaMilliseconds)
 {
+    // trigger: bge.physics.fuzzball.owner
+    const bool simulated = FuzzHost::tick(deltaMilliseconds, g_steppingFrame);
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
         if (g_directX12Renderer) {
-            g_directX12Renderer->Tick(deltaMilliseconds);
-            SyncObjectSlotsFromRenderer(g_directX12Renderer->ObjectSlotStates());
+            if (!simulated) {
+                g_directX12Renderer->Tick(deltaMilliseconds);
+                SyncObjectSlotsFromRenderer(g_directX12Renderer->ObjectSlotStates());
+            }
             BgeActiveGameModule activeGame = CurrentActiveGameModule();
             bool overlayActive = false;
             {
@@ -9605,15 +9636,17 @@ void TickActiveRenderer(double deltaMilliseconds)
             bool ufoDirty = runComponentTicks ? TickBgeUfo(deltaMilliseconds) : false;
             bool shipDirty = runComponentTicks ? TickBgeVectorShip(deltaMilliseconds) : false;
             bool spriteAnimatorDirty = TickBgeSpriteSheetAnimator(deltaMilliseconds);
-            if (asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
+            if (simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
                 ApplyBallStateToRenderer();
             }
         }
         return;
     }
     if (g_directX11Renderer) {
-        g_directX11Renderer->Tick(deltaMilliseconds);
-        SyncObjectSlotsFromRenderer(g_directX11Renderer->ObjectSlotStates());
+        if (!simulated) {
+            g_directX11Renderer->Tick(deltaMilliseconds);
+            SyncObjectSlotsFromRenderer(g_directX11Renderer->ObjectSlotStates());
+        }
         BgeActiveGameModule activeGame = CurrentActiveGameModule();
         bool overlayActive = false;
         {
@@ -9628,7 +9661,7 @@ void TickActiveRenderer(double deltaMilliseconds)
         bool ufoDirty = runComponentTicks ? TickBgeUfo(deltaMilliseconds) : false;
         bool shipDirty = runComponentTicks ? TickBgeVectorShip(deltaMilliseconds) : false;
         bool spriteAnimatorDirty = TickBgeSpriteSheetAnimator(deltaMilliseconds);
-        if (asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
+        if (simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
             ApplyBallStateToRenderer();
         }
     }
@@ -10055,7 +10088,7 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
     };
 
     if (command == L"help" || command == L"?") {
-        statusText = L"ui-spike dear-imgui show|hide|status | resolution status/set/next/prev | author start/group/tool/save | inti title | asteroid game | plugin import/import-set | player-ship create | projectile create | ufo create | counter define/set | scoreboard create | title-screen create | sprite-sheet create|template|catalog|window | animation-sequence create | actor animation bind | export executable | inspect commands | mapping";
+        statusText = L"fuzzball on/off/demo/debug/cell/wall/status | ui-spike dear-imgui show|hide|status | resolution status/set/next/prev | author start/group/tool/save | inti title | asteroid game | plugin import/import-set | player-ship create | projectile create | ufo create | counter define/set | scoreboard create | title-screen create | sprite-sheet create|template|catalog|window | animation-sequence create | actor animation bind | export executable | inspect commands | mapping";
         logCommand("help");
         return true;
     }
@@ -10074,6 +10107,12 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         LogRuntimeSceneState();
         statusText = L"Scene state logged";
         return true;
+    }
+
+    if (command == L"fuzzball") {
+        bool ok = FuzzHost::command(tokens, statusText);
+        logCommand(Narrow(statusText));
+        return ok;
     }
 
     if (command == L"resolution" || command == L"render-resolution") {

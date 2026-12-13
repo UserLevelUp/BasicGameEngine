@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.physics.fuzzball",
+  "slice_id": "owner",
+  "contract_hash": "contract:bge.physics.fuzzball.owner:v1",
+  "attempt_id": "owner-d1736836e4",
+  "result_state": "accepted",
+  "result_hash": "sha256:d1736836e4e5deac7fa1481e456fde83a8bd3769b66cf54e65f12a8f18141837",
+  "evidence": {
+    "owner": [
+      "BasicGameEngine/include/BgeFuzzballHost.inl"
+    ]
+  },
+  "reason": null
+}
