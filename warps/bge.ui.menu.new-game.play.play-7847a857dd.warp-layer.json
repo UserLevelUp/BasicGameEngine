@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.menu.new-game",
+  "slice_id": "play",
+  "contract_hash": "contract:bge.ui.menu.new-game.play:v1",
+  "attempt_id": "play-7847a857dd",
+  "result_state": "accepted",
+  "result_hash": "tree:7847a857ddc9abaa0731a4e08ada5212757aaa9d",
+  "evidence": {
+    "play": [
+      "docs/bge.ui.menu.new-game.current.md"
+    ]
+  },
+  "reason": null
+}

@@ -3,6 +3,7 @@
 // The window thread owns the graph. Copy game state under its existing lock,
 // then evaluate contributions and dispatch without holding that lock.
 #include "BgeNodeMenu.h"
+#include "BgeGameCreator.inl"
 
 namespace ActiveMenu {
 using namespace BgeNodeMenu;
@@ -282,6 +283,7 @@ void Bindings(const std::shared_ptr<BgeUiWindowMgr>& manager, const Node& owner,
 
 void Initialize() {
     if (!root || !bar) return;
+    if (g_isController || CurrentProcessOwnsGameLoop()) GameCreator::Register(root);
     if (g_isController) Controller();
     else if (root->GetAttribute("runtime.game-loop") == "enabled") Simulation();
     if (auto studio = BgeRoleNodes().Resolve("studio"))
@@ -332,7 +334,7 @@ bool Choose(UINT id) {
     const bool ok = Execute(item,status);
     const auto command = L"menu run " + WidenUtf8(item.id);
     if (!g_isController) {
-        if (ok) RecordWorkerCommandHistory(command);
+        if (ok && item.id.rfind("project.",0)!=0) RecordWorkerCommandHistory(command);
         SendWorkerTelemetry(ok ? L"command" : L"command-failed",command,status);
     }
     SetCommandStatus(status);
@@ -436,7 +438,7 @@ bool Route(const std::vector<std::wstring>& args, std::wstring& status) {
         if (found==published.end()) { status=L"Menu changed. Reopen it."; return false; }
         const Item item = found->second;
         const bool ok = Execute(item,status);
-        if (ok) RecordWorkerCommandHistory(L"menu run "+WidenUtf8(item.id));
+        if (ok && item.id.rfind("project.",0)!=0) RecordWorkerCommandHistory(L"menu run "+WidenUtf8(item.id));
         return ok;
     }
     auto list = Items();
