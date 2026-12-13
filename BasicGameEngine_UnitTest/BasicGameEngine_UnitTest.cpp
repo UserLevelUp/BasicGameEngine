@@ -2,7 +2,8 @@
 #include "CppUnitTest.h"
 #include "TestHelpers.h" 
 
-#include "../OpNode/OpNode.h"
+#include "../OpNode/OpNodeMgr.h"
+#include <stdexcept>
 #include "../DX11Operation/DirectXOperation.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -29,6 +30,50 @@ namespace BasicGameEngine_UnitTests
     TEST_CLASS(OpNodeTests)
     {
     public:
+
+        TEST_METHOD(TreeOwnership)
+        {
+            std::weak_ptr<OpNode> witness;
+            auto leaf = std::make_shared<OpNode>("leaf");
+            {
+                auto root = std::make_shared<OpNode>("root");
+                witness = root;
+                root->AddChild(leaf);
+                Assert::ExpectException<std::invalid_argument>([&] { root->AddChild(leaf); });
+                Assert::ExpectException<std::invalid_argument>([&] { leaf->AddChild(root); });
+                Assert::ExpectException<std::invalid_argument>([&] { root->AddChild(nullptr); });
+                Assert::ExpectException<std::out_of_range>([&] { leaf->InsertChildAt(1, root); });
+                root->RemoveChild(leaf);
+                Assert::IsTrue(!leaf->GetParent());
+                root->InsertChildAt(0, leaf);
+            }
+            Assert::IsTrue(witness.expired() && !leaf->GetParent());
+        }
+
+        TEST_METHOD(DispatchByStableIdentity)
+        {
+            OpNodeMgr manager;
+            auto root = std::make_shared<OpNode>("root");
+            auto tool = std::make_shared<OpNode>("material");
+            manager.AddRootNode(root);
+            root->AddChild(tool);
+            Assert::IsTrue(manager.RegisterId("tool.1", tool));
+            Assert::IsFalse(manager.RegisterId("tool.1", root));
+            tool->SetName("renamed");
+            tool->BindAction("set", [](OpNode& node, const OpNode::Arguments& args) -> OpNode::Result {
+                if (args.size() != 1) return {false, "missing"};
+                node.SetAttribute("value", args[0]);
+                return {true, "updated"};
+            });
+            Assert::IsFalse(manager.Dispatch("tool.1", "set").ok);
+            Assert::IsFalse(manager.Dispatch("tool.1", "missing").ok);
+            Assert::IsTrue(manager.Dispatch("tool.1", "set", {"warm yellow"}).ok);
+            Assert::AreEqual(std::string("warm yellow"), tool->GetValue("value"));
+            root->RemoveChild(tool);
+            Assert::IsFalse(manager.Dispatch("tool.1", "set", {"blue"}).ok);
+            tool.reset();
+            Assert::IsFalse(manager.RegisterId("tool.1", root));
+        }
 
         TEST_METHOD(TestAddChild)
         {

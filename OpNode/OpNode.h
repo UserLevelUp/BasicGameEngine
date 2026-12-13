@@ -2,6 +2,7 @@
 #define OPNODE_H
 
 #include <string>
+#include <functional>
 #include <list>
 #include <memory>
 #include <map>
@@ -14,6 +15,14 @@
 
 class OpNode : public std::enable_shared_from_this<OpNode> {
 public:
+    // Only the owning thread edits a hierarchy. Transport IDs and values across processes.
+    struct Result { bool ok; std::string message; };
+    using Arguments = std::vector<std::string>;
+    using Action = std::function<Result(OpNode&, const Arguments&)>;
+    bool BindAction(const std::string& symbol, Action action);
+    Result Invoke(const std::string& symbol, const Arguments& args = {});
+    OpNode(const OpNode&) = delete;
+    OpNode& operator=(const OpNode&) = delete;
     OpNode();
     OpNode(const std::string& name);
     OpNode(const std::string& name, const std::any& tag);
@@ -77,7 +86,8 @@ private:
     std::map<std::string, std::string> attributes_;
     std::list<std::shared_ptr<IOperate>> operations_;
     std::list<std::shared_ptr<OpNode>> children_;
-    std::shared_ptr<OpNode> parent_; // Track parent node
+    std::weak_ptr<OpNode> parent_;
+    std::map<std::string, Action> actions_;
     std::shared_ptr<NameSpace> namespace_;  // Store the namespace object
     std::string errorString_;
 };

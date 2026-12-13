@@ -15,6 +15,12 @@ public:
     // Destructor
     virtual ~OpNodeMgr();
 
+    // IDs are stable across renames. Registration never retains detached subtrees.
+    bool RegisterId(const std::string& id, const std::shared_ptr<OpNode>& node);
+    std::shared_ptr<OpNode> Resolve(const std::string& id) const;
+    OpNode::Result Dispatch(const std::string& id, const std::string& action,
+                            const OpNode::Arguments& args = {}) const;
+
     // Manage root nodes
     void AddRootNode(std::shared_ptr<OpNode> root);
     void RemoveRootNode(std::shared_ptr<OpNode> root);
@@ -38,6 +44,9 @@ public:
     void EnforceOperationsRecursively(std::shared_ptr<OpNode> node);
 
 private:
+    std::map<std::string, std::weak_ptr<OpNode>> ids_;
+    bool Contains(std::shared_ptr<OpNode> node) const;
+
     // Helper for recursive search
     std::shared_ptr<OpNode> FindNodeByKeyRecursive(const std::shared_ptr<OpNode>& current, const std::string& key) const;
 

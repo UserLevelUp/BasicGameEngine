@@ -18,7 +18,7 @@ OpNodeMgr::~OpNodeMgr() {
 
 // Add a root node
 void OpNodeMgr::AddRootNode(std::shared_ptr<OpNode> root) {
-    root_nodes_.push_back(root);
+    if (root && !root->GetParent() && !Contains(root)) root_nodes_.push_back(root);
 }
 
 // Remove a root node
@@ -88,4 +88,30 @@ void OpNodeMgr::LoadConfig(const std::string& filepath) {
     else {
         std::cerr << "Unable to open file for loading configuration: " << filepath << std::endl;
     }
+}
+
+bool OpNodeMgr::Contains(std::shared_ptr<OpNode> node) const {
+    if (!node) return false;
+    while (auto parent = node->GetParent()) node = parent;
+    return std::find(root_nodes_.begin(), root_nodes_.end(), node) != root_nodes_.end();
+}
+
+bool OpNodeMgr::RegisterId(const std::string& id, const std::shared_ptr<OpNode>& node) {
+    if (id.empty() || !Contains(node)) return false;
+    // Reserve IDs for the session so a delayed command cannot hit a replacement.
+    return ids_.emplace(id, node).second;
+}
+
+std::shared_ptr<OpNode> OpNodeMgr::Resolve(const std::string& id) const {
+    auto it = ids_.find(id);
+    if (it == ids_.end()) return nullptr;
+    auto node = it->second.lock();
+    return Contains(node) ? node : nullptr;
+}
+
+OpNode::Result OpNodeMgr::Dispatch(const std::string& id, const std::string& action,
+                                   const OpNode::Arguments& args) const {
+    auto node = Resolve(id);
+    if (!node) return {false, "Unavailable node: " + id};
+    return node->Invoke(action, args);
 }

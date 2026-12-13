@@ -68,6 +68,9 @@ end
 @testset "Studio worker isolation and fixed steps" begin
     worker("dx11") do h,a,logtext,dir
         worker("dx12") do other,b,otherlog,otherdir
+            @test sendcmd(h,"opnode bge.game-loop inspect bge.worker.name")
+            @test occursin("[BgeOpNode] ok bge.game-loop",logtext())
+            @test !sendcmd(h,"opnode bge.sound inspect bge.worker.name")
             @test instance_count(a) == instance_count(b) == 1
             for cmd in ["animation stop","add ball","vector 60 0","scene status","animation step","animation step"]
                 @test sendcmd(h,cmd)

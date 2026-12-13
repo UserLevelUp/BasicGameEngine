@@ -44,3 +44,7 @@ The external composition principle is documented here for standalone checkouts. 
 ## runtime verification
 
 Debug x64 MSBuild passed with unused standard module builds disabled. `julia tests/studio-live.jl` passed 19 checks. Separate DX11 and DX12 worker sessions each reported one instance. Two steps at 60 units/s moved the object by two units. Resizing and three quiet asynchronous PlaySound requests succeeded and both workers exited cleanly. This checks API success and buffer ownership by inspection, not acoustic output or long-running performance.
+
+## opnode verification
+
+Debug x64 built. VSTest filtered to OpNode passed 14/14 including cycle, invalid insert, destruction, duplicate ID, rename and detached dispatch checks. Julia live tests passed 22/22 including inspection of the running worker and refusal of an unavailable target. IDs are process-local and reserved for the session. The hierarchy is owner-thread only.
