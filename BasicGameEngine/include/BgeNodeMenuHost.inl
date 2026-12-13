@@ -283,7 +283,10 @@ void Bindings(const std::shared_ptr<BgeUiWindowMgr>& manager, const Node& owner,
 
 void Initialize() {
     if (!root || !bar) return;
-    if (g_isController || CurrentProcessOwnsGameLoop()) GameCreator::Register(root);
+    if (g_isController || CurrentProcessOwnsGameLoop()) {
+        GameCreator::Register(root);
+        Add(BgeRoleNodes(),root,{"physics.footfall","Physics","Footfall - stone and switch"},FootHost::launch);
+    }
     if (g_isController) Controller();
     else if (root->GetAttribute("runtime.game-loop") == "enabled") Simulation();
     if (auto studio = BgeRoleNodes().Resolve("studio"))

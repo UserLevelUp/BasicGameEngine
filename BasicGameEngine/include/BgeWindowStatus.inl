@@ -24,6 +24,17 @@ static void Report(bool ok,const std::wstring& message) {
 }
 
 static void RefreshPlayerTitle() {
+    if (g_footfall) {
+        std::wstring caption=L"Footfall | "+RendererLabel();
+        {
+            std::lock_guard<std::mutex> guard(ballConfigMutex);
+            auto f=FootHost::live.frame;
+            if (f) caption+=f->contact.history.plate.pressed?L" | Door open":L" | Door closed";
+        }
+        static std::wstring old;
+        if (caption!=old && SetWindowTextW(g_hWnd,caption.c_str())) old=caption;
+        return;
+    }
     std::wstring state;
     {
         std::unique_lock<std::mutex> lock(ballConfigMutex,std::try_to_lock);
