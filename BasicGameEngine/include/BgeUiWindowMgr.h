@@ -48,6 +48,8 @@ private:
 struct BgeUiWindowViewModel {
     bool compact = false;
     std::string hint;
+    std::vector<BgeUiActionViewModel> strip;
+    int highlighted = -1;
     std::string title = "BGE Command UI Spike";
     std::vector<BgeUiActionViewModel> actions;
     std::vector<BgeGlassButtonGroupDescriptor> groups;
@@ -70,6 +72,11 @@ public:
             if (model.theme.overrideOverlay) button.overlay = model.theme.overlay;
         }
         return model;
+    }
+    void SetStrip(std::vector<BgeUiActionViewModel> items, int selected) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        model_.strip = std::move(items);
+        model_.highlighted = selected;
     }
     void SetHint(std::string hint) { std::lock_guard<std::mutex> lock(mutex_); model_.hint = std::move(hint); }
     void SetCompact(bool value) { std::lock_guard<std::mutex> lock(mutex_); model_.compact = value; }
@@ -133,6 +140,13 @@ public:
         ++requestSerial_;
         model_.hint.clear();
         model_.lastActionId = id;
+        for (const auto& item : model_.strip) {
+            if (item.id == id && item.enabled) {
+                request = {requestSerial_, item};
+                model_.lastResult = {BgeUiActionState::Queued, "Waiting for command result"};
+                return true;
+            }
+        }
         const auto it = actions_.find(id);
         if (it == actions_.end() || !it->second.enabled) {
             model_.lastResult = {BgeUiActionState::Rejected, "Action missing or disabled"};

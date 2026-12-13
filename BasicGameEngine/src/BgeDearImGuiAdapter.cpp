@@ -327,9 +327,10 @@ void BgeDearImGuiAdapter::DrawSpikeSurface()
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,5);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(16,10));
         ImGui::Begin("##studio",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
-        ImGui::TextColored(ImVec4(.42f,.87f,.94f,1),"%s",model.title.c_str());
+        const bool wide = width >= 720;
+        if (wide) ImGui::TextColored(ImVec4(.42f,.87f,.94f,1),"%s",model.title.c_str());
         ImGui::Spacing();
-        const int columns = width >= 680 ? 6 : 3;
+        const int columns = wide ? 6 : 3;
         const float cell = (ImGui::GetContentRegionAvail().x - (columns-1)*ImGui::GetStyle().ItemSpacing.x) / columns;
         int index = 0;
         for (const auto& item : model.actions) {
@@ -340,6 +341,24 @@ void BgeDearImGuiAdapter::DrawSpikeSurface()
             ImGui::EndDisabled();
         }
         ImGui::Spacing();
+        if (!model.strip.empty()) {
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(2,2));
+            const float size = (ImGui::GetContentRegionAvail().x + 2) / model.strip.size() - 2;
+            int pos = 0;
+            for (const auto& item : model.strip) {
+                if (pos) ImGui::SameLine();
+                ImGui::PushID(item.id.c_str());
+                ImGui::BeginDisabled(!item.enabled);
+                if (pos == model.highlighted) ImGui::PushStyleColor(ImGuiCol_Button,IM_COL32(13,127,113,255));
+                if (ImGui::Button(item.label.c_str(), ImVec2(size,23))) ActivateItem(windowManager_, item.id);
+                if (pos == model.highlighted) ImGui::PopStyleColor();
+                ReportItemBounds("studio." + item.id);
+                ImGui::EndDisabled();
+                ImGui::PopID();
+                ++pos;
+            }
+            ImGui::PopStyleVar();
+        }
         const auto& hint = model.hint.empty() ? model.lastResult.message : model.hint;
         ImGui::TextWrapped("%s",hint.empty() ?
             "Place points and connect them, or open Space Rocks in a separate window." : hint.c_str());

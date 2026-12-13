@@ -362,6 +362,7 @@ struct BgeActorAnimationBindingState {
     std::vector<BgeTierSequenceBinding> tierMap;
     std::wstring currentSequenceId;
     int currentTier = 0;
+    bool previewPaused = false;
     int frameCursor = 0;
     float frameAccumulatorSeconds = 0.0f;
     int currentFrameIndex = 0;
@@ -4696,6 +4697,26 @@ bool ExecuteBgeAnimationProfileCommand(const std::vector<std::wstring>& tokens, 
     return false;
 }
 
+constexpr int BgeCellsPerPage = 10;
+
+// The cursor addresses a sequence position. Several positions may use the same sprite.
+static bool SyncClipPosition(BgeActorAnimationBindingState& actor, const BgeAnimationSequenceState& clip)
+{
+    const int last = static_cast<int>(clip.frames.size()) - 1;
+    if (last < 0) return false;
+    actor.frameCursor = std::clamp(actor.frameCursor, 0, last);
+    const int sprite = clip.frames[actor.frameCursor];
+    const int pages = last / BgeCellsPerPage + 1;
+    const bool changed = actor.currentFrameIndex != actor.frameCursor ||
+        actor.groupsTotal != pages || actor.globalFrameIndex != sprite;
+    actor.currentFrameIndex = actor.frameCursor;
+    actor.groupsTotal = pages;
+    actor.groupIndex = actor.frameCursor / BgeCellsPerPage;
+    actor.groupLocalIndex = actor.frameCursor % BgeCellsPerPage;
+    actor.globalFrameIndex = sprite;
+    return changed;
+}
+
 bool ExecuteBgeActorAnimationCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
 {
     if (!CurrentProcessOwnsGameLoop()) {
@@ -4738,6 +4759,44 @@ bool ExecuteBgeActorAnimationCommand(const std::vector<std::wstring>& tokens, st
             return true;
         }
         statusText = L"Actor animation bindings: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.actorBindings.size()));
+        return true;
+    }
+
+    if (action == L"seek" || action == L"play" || action == L"pause") {
+        std::wstring actor, frame, expected;
+        int position = 0;
+        if (!TryGetCommandOptionValue(tokens, L"--id", actor) ||
+            (action == L"seek" && (!TryGetCommandOptionValue(tokens, L"--frame", frame) ||
+                !TryParseIntArg(frame, position) || position < 1))) {
+            statusText = L"Use actor animation seek --id courier --frame 1";
+            return false;
+        }
+        TryGetCommandOptionValue(tokens, L"--sequence", expected);
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            auto* binding = FindActorAnimationBindingMutable(NormalizeTitleScreenText(actor));
+            auto* sequence = binding ? FindAnimationSequenceMutable(binding->currentSequenceId) : nullptr;
+            if (!sequence || sequence->frames.empty() ||
+                (!expected.empty() && LowerArg(expected) != LowerArg(sequence->id))) {
+                statusText = L"Actor has no matching sequence";
+                return false;
+            }
+            if (action == L"seek") {
+                if (static_cast<size_t>(position) > sequence->frames.size()) {
+                    statusText = L"Frame outside this clip";
+                    return false;
+                }
+                binding->frameCursor = position - 1;
+                binding->frameAccumulatorSeconds = 0;
+            }
+            binding->previewPaused = action != L"play";
+            SyncClipPosition(*binding,*sequence);
+            g_rendererStateDirty = true;
+            statusText = binding->actorId + L" frame " + std::to_wstring(binding->frameCursor + 1)
+                + L"/" + std::to_wstring(sequence->frames.size()) + L" sprite " + std::to_wstring(binding->globalFrameIndex)
+                + (binding->previewPaused ? L" paused" : L" playing");
+        }
+        LogRendererMessage("[Timeline] " + Narrow(statusText));
         return true;
     }
 
@@ -5244,10 +5303,10 @@ bool TickBgeSpriteSheetAnimator(double deltaMilliseconds)
             bool frameChanged = false;
             float fps = sequence->fps > 0.0f ? sequence->fps : 1.0f;
             float frameDuration = 1.0f / fps;
-            binding.frameAccumulatorSeconds += deltaSeconds;
+            if (!binding.previewPaused) binding.frameAccumulatorSeconds += deltaSeconds;
 
             const int frameCount = static_cast<int>(sequence->frames.size());
-            while (binding.frameAccumulatorSeconds >= frameDuration) {
+            while (!binding.previewPaused && binding.frameAccumulatorSeconds >= frameDuration) {
                 binding.frameAccumulatorSeconds -= frameDuration;
                 int nextCursor = binding.frameCursor + 1;
                 if (nextCursor >= frameCount) {
@@ -5260,31 +5319,8 @@ bool TickBgeSpriteSheetAnimator(double deltaMilliseconds)
                 }
             }
 
-            if (binding.frameCursor < 0) {
-                binding.frameCursor = 0;
-            }
-            if (binding.frameCursor >= frameCount) {
-                binding.frameCursor = frameCount - 1;
-            }
-
             int previousGroupIndex = binding.groupIndex;
-            int computedGroups = (frameCount + 9) / 10;
-            int computedGroupIndex = binding.frameCursor / 10;
-            int computedGroupLocal = binding.frameCursor % 10;
-            int computedGlobalFrame = sequence->frames[binding.frameCursor];
-
-            if (binding.groupsTotal != computedGroups ||
-                binding.groupIndex != computedGroupIndex ||
-                binding.groupLocalIndex != computedGroupLocal ||
-                binding.currentFrameIndex != binding.frameCursor ||
-                binding.globalFrameIndex != computedGlobalFrame) {
-                binding.groupsTotal = computedGroups;
-                binding.groupIndex = computedGroupIndex;
-                binding.groupLocalIndex = computedGroupLocal;
-                binding.currentFrameIndex = binding.frameCursor;
-                binding.globalFrameIndex = computedGlobalFrame;
-                dirty = true;
-            }
+            if (SyncClipPosition(binding, *sequence)) dirty = true;
 
             if (frameChanged) {
                 int progressPercent = frameCount > 1 ? (binding.frameCursor * 100) / (frameCount - 1) : 100;
@@ -9808,6 +9844,7 @@ std::wstring JoinCommandTokens(const std::vector<std::wstring>& tokens, size_t f
     return result;
 }
 
+#include <tuple>
 #include "../include/BgeStudio.inl"
 
 void SetCommandStatus(const std::wstring& statusText)
@@ -14489,6 +14526,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     case BGE_FRAME_READY:
         if (g_dearImGuiAdapter) g_dearImGuiAdapter->DispatchSubmittedActions();
+        if (g_studioVisible) Studio::UpdateTimeline();
         if (!g_playerRuntimeMode) statusBarMgr.Update();
         g_frameNotificationPending = false;
         return 0;
