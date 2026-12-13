@@ -275,3 +275,34 @@ end
         end
     end
 end
+
+function keypress(h,vk; repeated=false)
+    post(msg,bits) = ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),h,msg,vk,bits)
+    post(0x100,1)
+    if repeated
+        post(0x100,1|(1<<30))
+    end
+    post(0x101,1|(3<<30))
+    sleep(.2)
+end
+@testset "Studio keys" begin
+    worker("dx11";extra=["--studio"]) do h,a,logtext,dir
+        keypress(h,Int('M');repeated=true)
+        @test panel_in(h) != C_NULL
+        keypress(h,Int('2'))
+        @test occursin("revision 2 #fa9747",logtext())
+        keypress(h,32;repeated=true)
+        @test occursin("revision 3 #fa9747 spin 0",logtext())
+        keypress(h,Int('P'))
+        @test occursin("bge.event.map.created studio-path",logtext())
+        keypress(h,0x75)
+        @test sendcmd(h,"actor animation seek --id studio-runner --frame 11")
+        sleep(.2)
+        keypress(h,37)
+        @test occursin("frame 10/14 sprite 5 paused",logtext())
+        keypress(h,39)
+        @test count("frame 11/14 sprite 4 paused",logtext()) == 2
+        keypress(h,32)
+        @test occursin("frame 11/14 sprite 4 playing",logtext())
+    end
+end

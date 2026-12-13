@@ -160,7 +160,7 @@ namespace Studio {
 
     OpNode::Result PathTool(const std::string& tool) {
         std::wstring status;
-        if (tool == "points" && panelWanted) {
+        if ((tool == "points" || tool == "link") && panelWanted) {
             panelWanted = false;
             previewEnabled = false;
             if (materialPanel.window) ShowWindow(materialPanel.window,SW_HIDE);
@@ -208,6 +208,28 @@ namespace Studio {
 
     // Capture only the few values the toolbar needs. UI calls never hold the object lock.
     void UpdateTimeline() {
+        static bool materialMode = false;
+        if (panelWanted) {
+            BgeMaterial value;
+            static uint32_t revision = 0;
+            if (!exchange.Read(value) || (materialMode && revision == value.revision)) return;
+            materialMode = true;
+            revision = value.revision;
+            std::vector<BgeUiActionViewModel> controls;
+            auto edit = [&](std::string id, std::string label, uint32_t color, unsigned speed) {
+                char cmd[100];
+                sprintf_s(cmd,"opnode studio.material state %u %06x %u",value.revision,color,speed);
+                controls.push_back({id,label,cmd,"local","strip"});
+            };
+            edit("teal","1   Teal",0x38bdb0,value.spin);
+            edit("amber","2   Amber",0xfa9747,value.spin);
+            edit("violet","3   Violet",0x9382ff,value.spin);
+            edit("spin",value.spin ? "Space   Stop" : "Space   Spin",value.rgb,value.spin ? 0 : 45);
+            panel->SetStrip(std::move(controls),value.rgb == 0x38bdb0 ? 0 : value.rgb == 0xfa9747 ? 1 : value.rgb == 0x9382ff ? 2 : -1);
+            return;
+        }
+        const bool refresh = materialMode;
+        materialMode = false;
         std::wstring actor, clip;
         int cursor = 0, count = 0;
         bool paused = false;
@@ -226,10 +248,10 @@ namespace Studio {
         }
         static std::tuple<std::wstring,std::wstring,int,int,bool> previous{L"",L"",0,-1,false};
         const auto current = std::make_tuple(actor,clip,cursor,count,paused);
-        if (current == previous) return;
+        if (!refresh && current == previous) return;
         previous = current;
         if (!count) {
-            panel->SetStrip({{"sample","Try animation","opnode studio sample","local","strip"}}, -1);
+            panel->SetStrip({{"sample","F6    Try animation","opnode studio sample","local","strip"}}, -1);
             return;
         }
         const auto target = Narrow(L" --id " + QuoteArg(actor) + L" --sequence " + QuoteArg(clip));
@@ -242,7 +264,7 @@ namespace Studio {
         };
         cells.push_back({"transport", paused ? "Play" : "Stop",
             std::string("actor animation ") + (paused ? "play" : "pause") + target,"local","strip"});
-        seek("<",start - BgeCellsPerPage);
+        seek("<",start - 1);
         for (int i = start; i < start + BgeCellsPerPage; ++i)
             seek(i < count ? std::to_string(i+1) : "-", i);
         seek(">",start + BgeCellsPerPage);
@@ -267,6 +289,53 @@ namespace Studio {
         return {true,"Click a cell to pause there. Use < and > to change pages."};
     }
 
+    bool Key(const MSG& msg) {
+        if (msg.message != WM_KEYDOWN && msg.message != WM_KEYUP) return false;
+        const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (GetKeyState(VK_MENU) & 0x8000 || GetKeyState(VK_SHIFT) & 0x8000) return false;
+        std::string action;
+        if (control) {
+            if (msg.wParam != 'S') return false;
+            action = "save";
+        } else {
+            switch (msg.wParam) {
+            case 'P': action = "points"; break;
+            case 'L': action = "link"; break;
+            case 'M': action = "material"; break;
+            case VK_F5: action = "rocks"; break;
+            case VK_F6: if (!panelWanted) action = "sample"; break;
+            case '1': if (panelWanted) action = "teal"; break;
+            case '2': if (panelWanted) action = "amber"; break;
+            case '3': if (panelWanted) action = "violet"; break;
+            case VK_SPACE:
+                if (panelWanted) action = "spin";
+                else if (panel->Snapshot().strip.size() > 1) action = "transport";
+                break;
+            case VK_LEFT:
+            case VK_RIGHT: {
+                if (panelWanted) break;
+                auto model = panel->Snapshot();
+                if (model.highlighted < 2) break;
+                const int target = model.highlighted + (msg.wParam == VK_LEFT ? -1 : 1);
+                if (target > 0 && target < static_cast<int>(model.strip.size())) {
+                    action = model.strip[target].id;
+                }
+                break;
+            }
+            }
+        }
+        if (action.empty()) return panelWanted && msg.message == WM_KEYDOWN && msg.wParam != VK_ESCAPE;
+        if (msg.message == WM_KEYUP || (msg.lParam & (1LL<<30))) return true;
+        auto outcome = panel->Activate(action,[](const BgeUiActionViewModel& item) {
+            std::wstring status;
+            const bool ok = item.target=="local" && ExecuteCommandText(WidenUtf8(item.command),status);
+            return BgeUiActionResult{ok ? BgeUiActionState::Succeeded : BgeUiActionState::Failed,Narrow(status)};
+        });
+        if (outcome.state == BgeUiActionState::Rejected) panel->SetHint("Action unavailable in this view");
+        UpdateTimeline();
+        return true;
+    }
+
     void Initialize() {
         if (!g_studioRequested || !CurrentProcessOwnsGameLoop() || !g_dearImGuiAdapter) return;
         auto& nodes = BgeRoleNodes();
@@ -288,9 +357,9 @@ namespace Studio {
             });
             panel->Register({id,label,"opnode studio " + id,"local","tools",enabled});
         };
-        bind("points","Add points",true,[]{return PathTool("points");});
-        bind("link","Connect",false,[]{return PathTool("link");});
-        bind("material","3D Material",nodes.Resolve("studio.material") != nullptr,[]() -> OpNode::Result {
+        bind("points","P   Add points",true,[]{return PathTool("points");});
+        bind("link","L   Connect",false,[]{return PathTool("link");});
+        bind("material","M   3D Material",nodes.Resolve("studio.material") != nullptr,[]() -> OpNode::Result {
             if (detached) {
                 panelWanted = !panelWanted;
                 previewEnabled = panelWanted;
@@ -304,9 +373,9 @@ namespace Studio {
             return {true, panelWanted ? "Choose a color or detach the editor. Esc cancels point placement." : "Material panel hidden"};
         });
         tools->BindAction("cancel",[](OpNode&, const OpNode::Arguments&) { return PathTool("cancel"); });
-        bind("save","Save map",false,[]{return PathTool("save");});
-        bind("rocks","Space Rocks",true,Play);
-        bind("advanced","Advanced  F10",true,[]{ Show(false); return OpNode::Result{true,"F10 returns to Studio"}; });
+        bind("save","Ctrl+S   Save",false,[]{return PathTool("save");});
+        bind("rocks","F5   Space Rocks",true,Play);
+        bind("advanced","F10   Advanced",true,[]{ Show(false); return OpNode::Result{true,"F10 returns to Studio"}; });
         tools->BindAction("sample",[](OpNode&,const OpNode::Arguments& args) -> OpNode::Result {
             if (!args.empty()) return {false,"Unexpected arguments"};
             return SampleClip();
