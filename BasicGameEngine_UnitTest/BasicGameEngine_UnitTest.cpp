@@ -270,3 +270,4 @@ namespace BasicGameEngine_UnitTests
 }
 
 #include "FuzzballTests.inl"
+#include "NodeMenuTests.inl"

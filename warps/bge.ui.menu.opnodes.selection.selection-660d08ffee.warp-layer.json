@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.menu.opnodes",
+  "slice_id": "selection",
+  "contract_hash": "contract:bge.ui.menu.opnodes.selection:v1",
+  "attempt_id": "selection-660d08ffee",
+  "result_state": "accepted",
+  "result_hash": "tree:660d08ffeebae8e7e82ec217cb8596a01de2b9f3",
+  "evidence": {
+    "selection": [
+      "docs/bge.ui.menu.opnodes.current.md"
+    ]
+  },
+  "reason": null
+}
