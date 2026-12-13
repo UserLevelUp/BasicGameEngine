@@ -9960,6 +9960,15 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         return true;
     }
 
+    if (command == L"opnode" && tokens.size() >= 3) {
+        OpNode::Arguments args;
+        for (size_t i = 3; i < tokens.size(); ++i) args.push_back(Narrow(tokens[i]));
+        auto result = BgeRoleNodes().Dispatch(Narrow(tokens[1]), Narrow(tokens[2]), args);
+        statusText.assign(result.message.begin(), result.message.end());
+        LogRendererMessage("[BgeOpNode] " + std::string(result.ok ? "ok " : "failed ") + result.message);
+        return result.ok;
+    }
+
     if (command == L"scene" && tokens.size() == 2 && LowerArg(tokens[1]) == L"status" && CurrentProcessOwnsGameLoop()) {
         LogRuntimeSceneState();
         statusText = L"Scene state logged";

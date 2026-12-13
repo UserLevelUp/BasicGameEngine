@@ -1,0 +1,21 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "opnode",
+  "contract_hash": "contract:bge.studio.opnode:v1",
+  "attempt_id": "opnode-80cf2af1",
+  "result_state": "accepted",
+  "result_hash": "tree:80cf2af1c78c72f1260116fe57e73ea3245848d0",
+  "evidence": {
+    "build": [
+      "docs/bge.studio.current.md"
+    ],
+    "dispatch": [
+      "docs/bge.studio.current.md"
+    ],
+    "ownership": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

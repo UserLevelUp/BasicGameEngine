@@ -49,6 +49,12 @@ void AddBgePluginRegistryAttributesToOpNode(const std::shared_ptr<OpNode>& root)
     }
 }
 
+OpNodeMgr& BgeRoleNodes()
+{
+    static OpNodeMgr manager;
+    return manager;
+}
+
 void BootstrapRoleOpNode()
 {
     std::string role = g_isController ? "bge.controller" : Narrow(g_workerName);
@@ -79,4 +85,14 @@ void BootstrapRoleOpNode()
     }
     root->AddOperation(std::make_shared<BasicGameRoleOperation>());
     root->PerformOperations();
+    auto& manager = BgeRoleNodes();
+    manager.AddRootNode(root);
+    manager.RegisterId(root->GetName(), root);
+    root->BindAction("inspect", [](OpNode& node, const OpNode::Arguments& args) -> OpNode::Result {
+        if (args.size() != 1) return {false, "Expected an attribute name"};
+        const auto& attributes = node.GetAttributes();
+        auto it = attributes.find(args.front());
+        if (it == attributes.end()) return {false, "Unknown attribute"};
+        return {true, it->second};
+    });
 }

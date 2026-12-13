@@ -4,7 +4,7 @@
 #include <string>
 #include <array>
 #include <memory>
-#include "../../OpNode/OpNode.h"
+#include "../../OpNode/OpNodeMgr.h"
 
 // Struct for BGE Plugin Descriptors
 struct BgePluginDescriptor {
@@ -24,6 +24,7 @@ extern std::wstring g_workerName;
 extern const std::array<BgePluginDescriptor, 9> kBgePluginRegistry;
 
 // Hierarchy initialization and discovery
+OpNodeMgr& BgeRoleNodes();
 void BootstrapRoleOpNode();
 void AddBgePluginRegistryAttributesToOpNode(const std::shared_ptr<OpNode>& root);
 
