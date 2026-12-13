@@ -1,0 +1,39 @@
+{
+  "bubble_uuid": "01a2717f-4123-7388-952b-79343a350787",
+  "current_slice": "reproduce",
+  "goal": "Grab short velocity arrows inside the selected ball while preserving click selection and keyboard editing",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #37",
+    "Keep body clicks, object focus and game pull limits",
+    "One ballConfigMutex snapshot per hit test"
+  ],
+  "required_slices": [
+    {
+      "contract_hash": "contract:bge.ui.menu.velocity.reproduce:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "reproduce"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "reproduce",
+      "slice_uuid": "01a2717f-4123-74c7-85a6-edaf6924b5d5"
+    },
+    {
+      "contract_hash": "contract:bge.ui.menu.velocity.steer:v1",
+      "depends_on": [
+        "reproduce"
+      ],
+      "evidence_gates": [
+        "steer"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "steer",
+      "slice_uuid": "01a2717f-4123-7e10-9a6a-4fb6e2535edb"
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.velocity"
+}

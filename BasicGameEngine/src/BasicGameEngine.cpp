@@ -536,7 +536,15 @@ bool g_rendererStateDirty = false;
 bool g_rendererSwitchRequested = false;
 bool g_rendererResizeRequested = false;
 bool g_backgroundImageDirty = false;
-bool g_draggingVectorTip = false;
+// Window-thread gesture. Only inspect the referenced slot under ballConfigMutex.
+struct VectorDrag {
+    int slot = -1;
+    unsigned generation = 0;
+    int startX = 0;
+    int startY = 0;
+    bool pending = false;
+};
+VectorDrag g_vectorDrag;
 // Engine-neutral bound on the interactive vector drag (the "pull the arrow"
 // gesture). A game module may cap how hard (magnitude) and how wide (an angle
 // cone around a center heading) the selected object's velocity may be pulled.
@@ -985,10 +993,8 @@ bool HandleWorkerCommandCopyData(COPYDATASTRUCT* copyData);
 bool HandleControllerTelemetryCopyData(COPYDATASTRUCT* copyData);
 BgeGameModule* ResolveActiveAuthorGameModule();
 bool TryHandleAuthorPlacementClick(int x, int y);
-bool TryStartVectorDrag(int x, int y);
-bool TrySelectObjectAtPoint(int x, int y);
-void UpdateVectorDrag(int x, int y);
-void EndVectorDrag();
+bool TryHandleObjectPress(HWND window, int x, int y);
+void UpdateVectorDrag(HWND window, int x, int y, bool release);
 void SetVectorDragLimit(float maxMagnitude, float angleCenterRadians, float angleHalfWidthRadians);
 void ClampVectorDragLocked(float& velocityX, float& velocityY);
 int ObjectSlotIndexFromNumberKey(WPARAM key);
@@ -11394,114 +11400,98 @@ void ClampVectorDragLocked(float& velocityX, float& velocityY)
     }
 }
 
-bool TryStartVectorDrag(int x, int y)
+// Trace-id: producer bge.ui.menu.velocity
+bool TryHandleObjectPress(HWND window, int x, int y)
 {
-    if (!CurrentProcessOwnsGameLoop()) {
+    if (!CurrentProcessOwnsGameLoop() || y < BgeRenderTopInset()) {
         return false;
     }
 
-    std::lock_guard<std::mutex> lock(ballConfigMutex);
-    const BgeObjectSlotState& slot = g_objectSlots[g_selectedObjectSlot];
-    if (!g_objectSelectionActive || !slot.visible || slot.isDeleted || y < 140) {
-        return false;
-    }
-
-    float tipX = slot.x + slot.velocityX * 0.35f;
-    float tipY = slot.y + slot.velocityY * 0.35f;
-    float dx = static_cast<float>(x) - tipX;
-    float dy = static_cast<float>(y) - tipY;
-    bool nearTip = (dx * dx + dy * dy <= 24.0f * 24.0f);
-    // Game-pull mode (a module set an arrow cone): a click anywhere in the play
-    // area starts the pull, snapping the vector toward the mouse so "you are in
-    // the game" immediately. Controller authoring (no cone) keeps the precise
-    // grab-the-tip behavior.
-    if (!nearTip && !g_vectorDragConeActive.load()) {
-        return false;
-    }
-
-    g_draggingVectorTip = true;
-    return true;
-}
-
-bool TrySelectObjectAtPoint(int x, int y)
-{
-    if (!CurrentProcessOwnsGameLoop()) {
-        return false;
-    }
-
-    int selectedSlot = -1;
+    int hit = -1;
+    bool capture = false;
     {
+        // Resolve the topmost body and the selected arrow in the same frame.
         std::lock_guard<std::mutex> lock(ballConfigMutex);
-        if (y < static_cast<int>(BgeRenderTopInset())) {
-            return false;
-        }
-
         for (int index = BGE_OBJECT_SLOT_COUNT - 1; index >= 0; --index) {
-            const BgeObjectSlotState& slot = g_objectSlots[index];
-            if (!slot.visible || slot.isDeleted) {
-                continue;
-            }
-            float deltaX = static_cast<float>(x) - slot.x;
-            float deltaY = static_cast<float>(y) - slot.y;
-            if (deltaX * deltaX + deltaY * deltaY <= slot.radius * slot.radius) {
-                SelectObjectSlotStateLocked(index);
-                selectedSlot = index;
+            const auto& slot = g_objectSlots[index];
+            if (!slot.visible || slot.isDeleted) continue;
+            const float dx = x - slot.x;
+            const float dy = y - slot.y;
+            if (dx * dx + dy * dy <= slot.radius * slot.radius) {
+                hit = index;
                 break;
             }
         }
+
+        const int selected = g_selectedObjectSlot;
+        const auto& slot = g_objectSlots[selected];
+        if (g_objectSelectionActive && slot.visible && !slot.isDeleted && (hit < 0 || hit == selected)) {
+            const float dx = x - (slot.x + slot.velocityX * BGE_VELOCITY_ARROW_SCALE);
+            const float dy = y - (slot.y + slot.velocityY * BGE_VELOCITY_ARROW_SCALE);
+            const bool nearTip = dx * dx + dy * dy <= 24.0f * 24.0f;
+            // Modules can also pull from empty space inside the play area.
+            capture = nearTip || (hit < 0 && g_vectorDragConeActive.load());
+            if (capture) {
+                g_vectorDrag = {selected, g_fuzzRevision.generation[selected], x, y, hit == selected};
+            }
+        }
+        if (hit >= 0) SelectObjectSlotStateLocked(hit);
     }
 
-    if (selectedSlot < 0) {
-        return false;
+    if (capture) SetCapture(window);
+    if (hit >= 0) {
+        SyncBallControls();
+        SetCommandStatus(L"Selected object " + std::to_wstring(hit + 1));
+        std::ostringstream message;
+        message << "[BouncingBallEdit] mouse-select slot=" << (hit + 1) << " x=" << x << " y=" << y;
+        LogRendererMessage(message.str());
     }
-
-    SyncBallControls();
-    SetCommandStatus(L"Selected object " + std::to_wstring(selectedSlot + 1));
-    std::ostringstream message;
-    message << "[BouncingBallEdit] mouse-select slot=" << (selectedSlot + 1) << " x=" << x << " y=" << y;
-    LogRendererMessage(message.str());
-    return true;
+    return capture || hit >= 0;
 }
 
-void UpdateVectorDrag(int x, int y)
+void UpdateVectorDrag(HWND window, int x, int y, bool release)
 {
-    if (!g_draggingVectorTip) {
-        return;
+    if (g_vectorDrag.slot < 0) return;
+
+    // A press on the body is still a selection until the pointer actually moves.
+    if (g_vectorDrag.pending && (std::abs(x - g_vectorDrag.startX) >= GetSystemMetrics(SM_CXDRAG)
+        || std::abs(y - g_vectorDrag.startY) >= GetSystemMetrics(SM_CYDRAG))) {
+        g_vectorDrag.pending = false;
     }
 
+    const int target = g_vectorDrag.slot;
     float velocityX = 0.0f;
     float velocityY = 0.0f;
-    {
+    bool applied = false;
+    if (!g_vectorDrag.pending) {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
-        BgeObjectSlotState& slot = g_objectSlots[g_selectedObjectSlot];
-        velocityX = (static_cast<float>(x) - slot.x) / 0.35f;
-        velocityY = (static_cast<float>(y) - slot.y) / 0.35f;
-        ClampVectorDragLocked(velocityX, velocityY);
-        slot.velocityX = velocityX;
-        slot.velocityY = velocityY;
-        g_ballVelocityX = velocityX;
-        g_ballVelocityY = velocityY;
-        g_rendererStateDirty = true;
-        PersistActiveObjectGroupLocked();
+        const auto& slot = g_objectSlots[target];
+        if (g_objectSelectionActive && g_selectedObjectSlot == target && slot.visible && !slot.isDeleted
+            && g_fuzzRevision.generation[target] == g_vectorDrag.generation) {
+            velocityX = (x - slot.x) / BGE_VELOCITY_ARROW_SCALE;
+            velocityY = (y - slot.y) / BGE_VELOCITY_ARROW_SCALE;
+            ClampVectorDragLocked(velocityX, velocityY);
+            ApplyObjectVectorStateLocked(velocityX, velocityY);
+            applied = true;
+        }
     }
+
+    if (release || (!g_vectorDrag.pending && !applied)) {
+        g_vectorDrag = {};
+        if (GetCapture() == window) ReleaseCapture();
+    }
+    if (!applied) return;
 
     wchar_t value[32]{};
     swprintf_s(value, L"%.0f", velocityX);
     if (g_velocityXEdit) SetWindowTextW(g_velocityXEdit, value);
     swprintf_s(value, L"%.0f", velocityY);
     if (g_velocityYEdit) SetWindowTextW(g_velocityYEdit, value);
-}
-
-void EndVectorDrag()
-{
-    if (!g_draggingVectorTip) {
-        return;
+    if (release) {
+        std::ostringstream message;
+        message << "[BouncingBallControls] drag-vector slot=" << (target + 1) << " vx=" << velocityX << " vy=" << velocityY;
+        LogRendererMessage(message.str());
     }
-
-    g_draggingVectorTip = false;
-    std::ostringstream message;
-    message << "[BouncingBallControls] drag-vector slot=" << (g_selectedObjectSlot + 1) << " vx=" << g_ballVelocityX << " vy=" << g_ballVelocityY;
-    LogRendererMessage(message.str());
 }
 
 int ObjectSlotIndexFromNumberKey(WPARAM key)
@@ -12193,6 +12183,15 @@ std::wstring MappingWindowText()
     text << L"BasicGameEngine Renderer Mapping\r\n";
     text << L"Current mode: " << EditModeName(g_editMode) << L"\r\n";
     text << L"Current rate: " << EditRateLabel() << L"\r\n\r\n";
+    text << L"Basic Balls - steer a selected ball\r\n";
+    text << L"  Hold the left mouse button on the white arrow tip, even inside the ball.\r\n";
+    text << L"  Sweep to turn. Pull out to speed up or in to slow down.\r\n";
+    text << L"  Release to keep the velocity. You can drag during playback.\r\n";
+    text << L"  At zero speed, drag from the center.\r\n";
+    text << L"  For keys, stop and click the ball. Up/Down cycle modes.\r\n";
+    text << L"  Left/Right change the step size. In Translate, WASD moves the ball.\r\n";
+    text << L"  In Resize, W/D grow and A/S shrink the ball.\r\n";
+    text << L"  In Rotate, A/D turn and W/S increase or decrease speed.\r\n\r\n";
     text << L"Stop / pause\r\n";
     text << L"  Key: Escape while animation is running\r\n";
     text << L"  Animation focus key: S\r\n";
@@ -12211,7 +12210,7 @@ std::wstring MappingWindowText()
     text << L"  Worker command: select <1-10>\r\n";
     text << L"  Controller command: game-loop: select <1-10>\r\n";
     text << L"  Object focus: Up / Down choose edit mode; Left / Right choose rate\r\n";
-    text << L"  ASDW edits the selected object according to that mode and rate\r\n\r\n";
+    text << L"  While stopped, WASD edits the selected object at that rate\r\n\r\n";
     text << L"Delete marking and undo\r\n";
     text << L"  Key: Delete on selected object marks or unmarks it with a red ring\r\n";
     text << L"  Mouse: click empty renderer space to clear object selection\r\n";
@@ -14536,11 +14535,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (TryHandleAuthorPlacementClick(x, y)) {
             break;
         }
-        if (TrySelectObjectAtPoint(x, y)) {
-            break;
-        }
-        if (TryStartVectorDrag(x, y)) {
-            SetCapture(hWnd);
+        if (TryHandleObjectPress(hWnd, x, y)) {
             break;
         }
         if (ClearObjectSelectionFromRendererClick(x, y)) {
@@ -14553,18 +14548,19 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     break;
 
     case WM_MOUSEMOVE:
-        if (g_draggingVectorTip) {
-            UpdateVectorDrag(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+        if (wParam & MK_LBUTTON) {
+            UpdateVectorDrag(hWnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), false);
         }
         break;
 
     case WM_LBUTTONUP:
-        if (g_draggingVectorTip) {
-            UpdateVectorDrag(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            EndVectorDrag();
-            ReleaseCapture();
-        }
+        UpdateVectorDrag(hWnd, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), true);
         break;
+
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
+        g_vectorDrag = {};
+        return DefWindowProc(hWnd, message, wParam, lParam);
 
     case WM_KEYDOWN:
         if (HandleRendererKeyDown(wParam)) {

@@ -9,5 +9,6 @@ You have to run it in admin mode because of Mutex operations.
 Open **Tools → Features** to choose the commands available at launch.
 Choose **File → New Level Game** for a pressure puzzle or **File → New Game** for Space Rocks.
 
+- [Steer a ball by dragging its velocity arrow](docs/bge.ui.menu.velocity.current.md)
 - [Create, save and play a pressure puzzle](docs/bge.ui.menu.level.current.md)
 - [Create a space game](docs/create-a-space-game.md)

@@ -9,6 +9,7 @@
 #include <vector>
 
 constexpr int BGE_OBJECT_SLOT_COUNT = 10;
+constexpr float BGE_VELOCITY_ARROW_SCALE = 0.35f;
 constexpr int BGE_PLAYER_ICON_VISIBILITY_MODE_COUNT = 10;
 constexpr int BGE_UFO_VIEW_MODE_COUNT = 10;
 constexpr int BGE_TRIAL_GROUP_COUNT = 2;

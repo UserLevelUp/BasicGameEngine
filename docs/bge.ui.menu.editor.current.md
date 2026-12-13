@@ -36,6 +36,12 @@ DX12 is the default. Add `--renderer dx11` to exercise DX11. Alt+N opens a tempo
 | Window | Controller actions for starting, showing or hiding workers |
 | Help | Keyboard controls, command help and About |
 
+## Steer a ball
+
+In **Basic Balls**, click the ball to select it. Hold the left mouse button on the white arrow tip, even inside the ball. Sweep to turn and pull farther out to go faster. You can keep steering during playback. Release to keep the last velocity.
+
+For keyboard edits, stop playback and click the ball again. Use **↑/↓** to choose Translate, Resize or Rotate and **←/→** to change the step size. In Rotate, **A/D** turn the vector and **W/S** adjust speed. See [mouse and keyboard controls](bge.ui.menu.velocity.current.md) or open **Help → Keyboard controls**.
+
 ## Dispatch
 
 [BgeNodeMenuHost.inl](../BasicGameEngine/include/BgeNodeMenuHost.inl) reads live state as the user opens a menu and rechecks availability and target identity on selection. The native window handler forwards numeric IDs. The owning OpNode dispatches the command. In the command bar, try `menu list`, `menu run scene.add`, `menu run object.resize` and `menu run physics.demo`. The list is written to BasicGameEngine.log. The worker also accepts `opnode menu.scene.step run`. Existing workbench commands respect rebind, removal and disablement. Future loaded modules can register through [the contribution contract](bge.ui.menu.opnodes.current.md). No store, purchasing or plugin loading was added.

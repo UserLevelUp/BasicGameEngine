@@ -1247,8 +1247,8 @@ void DirectX11BouncingBallRenderer::AddVectorArrow(BgeColorVertex* vertices, int
 {
     UINT width = (std::max)(ClientWidth(), 1u);
     UINT height = (std::max)(ClientHeight(), 1u);
-    float tipX = slot.x + slot.velocityX * 0.35f;
-    float tipY = slot.y + slot.velocityY * 0.35f;
+    float tipX = slot.x + slot.velocityX * BGE_VELOCITY_ARROW_SCALE;
+    float tipY = slot.y + slot.velocityY * BGE_VELOCITY_ARROW_SCALE;
     float dx = tipX - slot.x;
     float dy = tipY - slot.y;
     float length = std::sqrt(dx * dx + dy * dy);
