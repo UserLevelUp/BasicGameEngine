@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.physics.fuzzball",
+  "slice_id": "regression",
+  "contract_hash": "contract:bge.physics.fuzzball.regression:v1",
+  "attempt_id": "regression-712b37d7de",
+  "result_state": "accepted",
+  "result_hash": "sha256:712b37d7dec47215e1a8972312d8b949fea786fc15c9eb15bc56022b2e668188",
+  "evidence": {
+    "regression": [
+      "BasicGameEngine_UnitTest/FuzzballTests.inl"
+    ]
+  },
+  "reason": null
+}

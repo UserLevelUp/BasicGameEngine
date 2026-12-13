@@ -268,3 +268,5 @@ namespace BasicGameEngine_UnitTests
 
 
 }
+
+#include "FuzzballTests.inl"

@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.physics.fuzzball",
+  "slice_id": "baseline",
+  "contract_hash": "contract:bge.physics.fuzzball.baseline:v1",
+  "attempt_id": "baseline-006e0f3eee",
+  "result_state": "accepted",
+  "result_hash": "sha256:006e0f3eeea70859b297722721b59e412abbcece22d81e610e048b58139a485b",
+  "evidence": {
+    "baseline": [
+      "docs/bge.physics.fuzzball.current.md"
+    ]
+  },
+  "reason": null
+}

@@ -10,6 +10,7 @@
 #include "../include/BgeVectorShipPluginOperation.h"
 #include "../include/BasicGameRoleOperation.h"
 #include "../include/DirectX11BouncingBallOperation.h"
+extern bool BgeUsesDx12();
 
 #include <algorithm>
 #include <string>
@@ -64,8 +65,8 @@ void BootstrapRoleOpNode()
     root->SetAttribute("runtime.game-loop", CurrentProcessOwnsGameLoop() ? "enabled" : "disabled");
     root->SetAttribute("plugin.opnode", "enabled");
     root->SetAttribute("plugin.game-loop", (role == "bge.game-loop") ? "enabled" : "available");
-    root->SetAttribute("plugin.directx11", (role == "bge.game-loop") ? "enabled" : "available");
-    root->SetAttribute("plugin.directx12", "available");
+    root->SetAttribute("plugin.directx11", (role == "bge.game-loop" && !BgeUsesDx12()) ? "enabled" : "available");
+    root->SetAttribute("plugin.directx12", (role == "bge.game-loop" && BgeUsesDx12()) ? "enabled" : "available");
     root->SetAttribute("animation.2d.bouncing-ball", (role == "bge.game-loop") ? "enabled" : "available");
     root->SetAttribute("plugin.scene-3d", (role == "bge.scene-3d") ? "enabled" : "available");
     root->SetAttribute("plugin.images", (role == "bge.images") ? "enabled" : "available");
@@ -74,7 +75,8 @@ void BootstrapRoleOpNode()
     AddBgePluginRegistryAttributesToOpNode(root);
     root->SetAttribute("environment", "basic-3d");
     if (role == "bge.game-loop") {
-        root->AddOperation(std::make_shared<DirectX11BouncingBallOperation>());
+        if (BgeUsesDx12()) root->SetAttribute("renderer.api", "directx12");
+        else root->AddOperation(std::make_shared<DirectX11BouncingBallOperation>());
         root->AddOperation(std::make_shared<BgeAudioPluginOperation>());
         root->AddOperation(std::make_shared<BgeBreakableRockFieldPluginOperation>());
         root->AddOperation(std::make_shared<BgeProjectilePluginOperation>());

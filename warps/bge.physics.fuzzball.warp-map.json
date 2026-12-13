@@ -1,0 +1,91 @@
+{
+  "bubble_uuid": "01a26d8d-1293-7036-a702-1ec8f0a89a1f",
+  "current_slice": "baseline",
+  "goal": "Deterministic opt-in swept contacts with one owner and renderer-independent evidence",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "single writer",
+    "opt-in",
+    "no missed contacts"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "baseline",
+      "slice_uuid": "01a26d8f-132e-758c-a081-24746e1b9ead",
+      "contract_hash": "contract:bge.physics.fuzzball.baseline:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "baseline"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "geometry",
+      "slice_uuid": "01a26d8f-1332-7479-9154-c642a5c25cb0",
+      "contract_hash": "contract:bge.physics.fuzzball.geometry:v1",
+      "depends_on": [
+        "baseline"
+      ],
+      "evidence_gates": [
+        "geometry"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "owner",
+      "slice_uuid": "01a26d8f-1332-7348-9320-204e06a2f45b",
+      "contract_hash": "contract:bge.physics.fuzzball.owner:v1",
+      "depends_on": [
+        "geometry"
+      ],
+      "evidence_gates": [
+        "owner"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "regression",
+      "slice_uuid": "01a26d8f-1332-716c-8b48-fa555569573d",
+      "contract_hash": "contract:bge.physics.fuzzball.regression:v1",
+      "depends_on": [
+        "owner"
+      ],
+      "evidence_gates": [
+        "regression"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "timing",
+      "slice_uuid": "01a26d8f-1332-7691-9936-a5e166c2c946",
+      "contract_hash": "contract:bge.physics.fuzzball.timing:v1",
+      "depends_on": [
+        "regression"
+      ],
+      "evidence_gates": [
+        "timing"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "render",
+      "slice_uuid": "01a26d8f-1332-74d9-9ac4-5f89cca172f4",
+      "contract_hash": "contract:bge.physics.fuzzball.render:v1",
+      "depends_on": [
+        "timing"
+      ],
+      "evidence_gates": [
+        "render"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.physics.fuzzball"
+}
