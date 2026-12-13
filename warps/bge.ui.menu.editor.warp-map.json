@@ -1,0 +1,79 @@
+{
+  "bubble_uuid": "01a26de6-a09b-77d0-9838-50464d6cac9e",
+  "current_slice": "bar",
+  "goal": "Route the native engine menu through live OpNode actions",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #25",
+    "UI owner only",
+    "dispatch by stable node ID",
+    "reject stale actions"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "bar",
+      "slice_uuid": "01a26de6-a0d9-71d5-96b4-7eef31713410",
+      "contract_hash": "contract:bge.ui.menu.editor.bar:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "bar"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "dispatch",
+      "slice_uuid": "01a26de6-a0db-78a8-a7fb-0a04d0a4dfd2",
+      "contract_hash": "contract:bge.ui.menu.editor.dispatch:v1",
+      "depends_on": [
+        "bar"
+      ],
+      "evidence_gates": [
+        "dispatch"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "step",
+      "slice_uuid": "01a26de6-a0db-71fc-987e-677febeb008e",
+      "contract_hash": "contract:bge.ui.menu.editor.step:v1",
+      "depends_on": [
+        "dispatch"
+      ],
+      "evidence_gates": [
+        "step"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "controller",
+      "slice_uuid": "01a26de6-a0db-7a33-8c43-e344ce60ab78",
+      "contract_hash": "contract:bge.ui.menu.editor.controller:v1",
+      "depends_on": [
+        "step"
+      ],
+      "evidence_gates": [
+        "controller"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "renderers",
+      "slice_uuid": "01a26de6-a0db-74e6-a2f8-3401c3c314e4",
+      "contract_hash": "contract:bge.ui.menu.editor.renderers:v1",
+      "depends_on": [
+        "controller"
+      ],
+      "evidence_gates": [
+        "renderers"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.editor"
+}

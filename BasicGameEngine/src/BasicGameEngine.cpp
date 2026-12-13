@@ -1198,7 +1198,12 @@ void InspectControllerArtifact(int artifactIndex);
 void HideControllerArtifact(int artifactIndex);
 void LoadAsteroidGameFromController();
 void ProcessControllerUiAutomation();
-void AddControllerMenu(HWND hWnd);
+namespace ActiveMenu {
+    void Attach(HWND);
+    void Initialize();
+    void Populate(HMENU menu = nullptr);
+    void Open(HWND);
+}
 void UpdateRoleWindowTitle(HWND hWnd);
 void LaunchWorkerRole(const std::wstring& role);
 void LaunchBasicGameStack();
@@ -1293,12 +1298,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         return FALSE;
     }
 
-    AddControllerMenu(g_hWnd);
     UpdateRoleWindowTitle(g_hWnd);
     CreateBallControls(g_hWnd);
     SyncBallControls();
     BootstrapRoleOpNode();
+    ActiveMenu::Attach(g_hWnd);
     Studio::Initialize();
+    ActiveMenu::Initialize();
     InitializeSelectedRenderer(g_hWnd);
     if (g_fuzzDemoRequested) {
         std::wstring status;
@@ -1307,6 +1313,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         SyncBallControls();
     }
     ProcessPlayerRuntimeAutomation();
+    ActiveMenu::Populate();
     LogRuntimeSceneState();
 
     if (g_isController) {
@@ -1332,6 +1339,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (!g_playerRuntimeMode && msg.message == WM_SYSKEYDOWN && msg.wParam == 'N'
+            && (msg.lParam & (1LL << 29)) && GetAncestor(msg.hwnd, GA_ROOT) == g_hWnd) {
+            if (!(msg.lParam & (1LL << 30))) ActiveMenu::Open(g_hWnd);
+            continue;
+        }
         if (g_studioVisible && msg.message == WM_KEYDOWN && msg.hwnd != g_hWnd && !IsEditControl(msg.hwnd) &&
             (msg.wParam == VK_SPACE || msg.wParam == VK_RETURN) && GetAncestor(msg.hwnd,GA_ROOT) == g_hWnd) {
             if (!(msg.lParam & (1LL << 30))) SendMessageW(msg.hwnd,BM_CLICK,0,0);
@@ -7826,36 +7838,6 @@ void LaunchBasicGameStack()
     LaunchWorkerRole(L"bge.sample-game-two");
 }
 
-void AddControllerMenu(HWND hWnd)
-{
-    if (!g_isController) {
-        return;
-    }
-
-    HMENU mainMenu = GetMenu(hWnd);
-    if (!mainMenu) {
-        return;
-    }
-
-    HMENU workerMenu = CreatePopupMenu();
-    if (!workerMenu) {
-        return;
-    }
-
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_STACK, L"Launch Basic Game Stack");
-    AppendMenuW(workerMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_GAME_LOOP, L"Launch Game Loop Worker");
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_SCENE_3D, L"Launch 3D Scene Worker");
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_IMAGES, L"Launch Image Assets Worker");
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_SOUND, L"Launch Sound Worker");
-    AppendMenuW(workerMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_SAMPLE_ONE, L"Launch Sample Game One");
-    AppendMenuW(workerMenu, MF_STRING, IDM_BGE_LAUNCH_SAMPLE_TWO, L"Launch Sample Game Two");
-
-    AppendMenuW(mainMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(workerMenu), L"&Workers");
-    DrawMenuBar(hWnd);
-}
-
 void UpdateRoleWindowTitle(HWND hWnd)
 {
     if (g_playerRuntimeMode) {
@@ -9914,6 +9896,8 @@ std::wstring JoinCommandTokens(const std::vector<std::wstring>& tokens, size_t f
 #include <tuple>
 #include "../include/BgeStudio.inl"
 
+#include "../include/BgeNodeMenuHost.inl"
+
 void SetCommandStatus(const std::wstring& statusText)
 {
     if (g_commandStatus) {
@@ -9932,6 +9916,7 @@ bool ExecuteControllerCommandText(const std::wstring& commandText, std::wstring&
     AddControllerHistory(L"Input -> " + commandText, ControllerCommandDetail(commandText));
 
     std::wstring command = LowerArg(tokens[0]);
+    if (command == L"menu") return ActiveMenu::Route(tokens, statusText);
     if (command == L"help" || command == L"?") {
         statusText = L"game load <file> | target <group|worker> | inspect | hide | launch | history | worker: command";
         return true;
@@ -10083,17 +10068,22 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
     }
 
     std::wstring command = LowerArg(tokens[0]);
+    if (command == L"menu") return ActiveMenu::Route(tokens, statusText);
     auto logCommand = [&commandText](const std::string& result) {
         LogRendererMessage(std::string("[BgeCommandBar] ") + result + " command=\"" + Narrow(commandText) + "\"");
     };
 
     if (command == L"help" || command == L"?") {
-        statusText = L"fuzzball on/off/demo/debug/cell/wall/status | ui-spike dear-imgui show|hide|status | resolution status/set/next/prev | author start/group/tool/save | inti title | asteroid game | plugin import/import-set | player-ship create | projectile create | ufo create | counter define/set | scoreboard create | title-screen create | sprite-sheet create|template|catalog|window | animation-sequence create | actor animation bind | export executable | inspect commands | mapping";
+        statusText = L"menu open/list/run | fuzzball on/off/demo/debug/cell/wall/status | ui-spike dear-imgui show|hide|status | resolution status/set/next/prev | author start/group/tool/save | inti title | asteroid game | plugin import/import-set | player-ship create | projectile create | ufo create | counter define/set | scoreboard create | title-screen create | sprite-sheet create|template|catalog|window | animation-sequence create | actor animation bind | export executable | inspect commands | mapping";
         logCommand("help");
         return true;
     }
 
     if (command == L"opnode" && tokens.size() >= 3) {
+        if (tokens[1].rfind(L"menu.",0) == 0) {
+            if (tokens.size() != 3 || tokens[2] != L"run") return false;
+            return ActiveMenu::Route({L"menu", L"run", tokens[1].substr(5)}, statusText);
+        }
         OpNode::Arguments args;
         for (size_t i = 3; i < tokens.size(); ++i) args.push_back(Narrow(tokens[i]));
         auto result = BgeRoleNodes().Dispatch(Narrow(tokens[1]), Narrow(tokens[2]), args);
@@ -11246,7 +11236,7 @@ bool HandleWorkerCommandCopyData(COPYDATASTRUCT* copyData)
     std::wstring statusText;
     bool executed = ExecuteCommandText(commandText, statusText);
     if (executed) {
-        RecordWorkerCommandHistory(commandText);
+        if (commandText.rfind(L"menu invoke ", 0) != 0) RecordWorkerCommandHistory(commandText);
         SendWorkerTelemetry(L"command", commandText, statusText);
     }
     else {
@@ -14439,6 +14429,14 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     }
     switch (message)
     {
+    case WM_INITMENUPOPUP:
+        if (!HIWORD(lParam)) ActiveMenu::Populate(reinterpret_cast<HMENU>(wParam));
+        break;
+    case ActiveMenu::queryMenu:
+        return ActiveMenu::Publish(reinterpret_cast<HWND>(wParam)) ? TRUE : FALSE;
+    case ActiveMenu::openMessage:
+        ActiveMenu::Open(hWnd);
+        return 0;
     case WM_CLOSE:
         if (g_isController && !ConfirmControllerClose(hWnd)) {
             break;
@@ -14555,6 +14553,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_COPYDATA:
+        if (g_isController && lParam && reinterpret_cast<COPYDATASTRUCT*>(lParam)->dwData == ActiveMenu::menuResponse)
+            return ActiveMenu::Receive(reinterpret_cast<HWND>(wParam), *reinterpret_cast<COPYDATASTRUCT*>(lParam));
         if (g_isController) {
             return HandleControllerTelemetryCopyData(reinterpret_cast<COPYDATASTRUCT*>(lParam)) ? TRUE : FALSE;
         }
@@ -14637,6 +14637,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_COMMAND:
     {
         int wmId = LOWORD(wParam);
+        if (!lParam && ActiveMenu::Choose(wmId)) return 0;
         if (wmId == IDC_BGE_CONTROLLER_HISTORY && HIWORD(wParam) == LBN_SELCHANGE) {
             UpdateControllerHistoryDetailFromSelection();
             break;
