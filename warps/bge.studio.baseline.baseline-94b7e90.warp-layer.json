@@ -1,0 +1,18 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "baseline",
+  "contract_hash": "contract:bge.studio.baseline:v1",
+  "attempt_id": "baseline-94b7e90",
+  "result_state": "accepted",
+  "result_hash": "git:94b7e90cce898ffc7e6d2964b8d134c8d9786aa8",
+  "evidence": {
+    "build": [
+      "docs/bge.studio.current.md"
+    ],
+    "inventory": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

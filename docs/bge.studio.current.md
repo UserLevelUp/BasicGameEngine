@@ -1,0 +1,42 @@
+# BGE Studio
+
+Trace-id: defines bge.studio
+Trace-id: consumes bge.engine.composition
+
+The first user journey is to open the path tool, place two points, connect them and save. The second is to launch the existing Space Rocks game without learning command syntax. Keep the advanced command surface accessible. Ten cells form a useful view onto a longer sequence.
+
+## Review order
+
+Target the current UI line, `bge.ui`. Each row describes a review boundary. Build with Debug x64 MSBuild and record actual results before accepting any gate. Opening a draft does not complete its slice.
+
+1. **baseline** — Reproduce the Debug x64 build, inventory runtime ownership and record the two game recipes.
+2. **runtime** — Keep UI dispatch and frame pacing outside the render lock, queue resize, isolate sessions and retain async sound buffers.
+3. **opnode** — Retain a process root. Enforce tree ownership and provide ID-based operation dispatch. Verify detach, invalid moves and destruction.
+4. **workspace** — Give the path editor and Space Rocks a compact entry point with focused commands and an escape back to the advanced controls.
+5. **timeline** — Show ten cells per page, with arbitrary sequence lengths. Distinguish frame position from sprite ID and object slot. Test 1, 10, 11 and 23 positions.
+6. **exchange** — Publish typed, versioned snapshots using IDs and offsets. Reject stale edits and recover after a writer exits mid-update. Test two simultaneous sessions.
+7. **panels** — Dock and detach a tool without restarting the worker. Preserve focus, selection, unsaved edits and mixed-DPI resizing.
+8. **scene** — Render a depth-tested indexed cube with a camera, transform and editable material. Keep simulation independent of the graphics API.
+9. **assets** — Publish immutable mesh and texture revisions, compile shaders off the render thread, retain the last good result and undo a sculpt edit.
+10. **playback** — Drive a rigged actor along an editable path. Synchronize animation with simulation and mix multiple sounds. Verify pause, step and replay.
+11. **integration** — Run both games and the 3D scene under a standard Windows user. Exercise crash/reconnect, replay hashes and compare frame-time percentiles under active editing.
+
+## Baseline at 94b7e90
+
+The game worker owns rendering and simulation. The controller discovers worker windows through the shared registry. The scene-3d worker has no mesh pipeline yet. OpNode startup installs attributes on a temporary root. Keep UI state in managers, behavior in operations and dense runtime arrays local to their owner.
+
+Existing examples are [Inti map authoring](../recipes/inti-map-placement-author-toolbar.commands) and [Space Rocks](../exports/space-rocks/space-rocks.commands). The separate unpublished workspace edits are outside this base.
+
+The initial MSVC 14.52 Debug x64 build hit C1001 in chrono while building STL modules. A retry with `/p:ForceConformanceInForLoopScope=true /p:UseMultiToolTask=false /p:BuildInParallel=false` built the solution. The compiler still reported the deprecated forScope switch. Causation remains unverified.
+
+## Recur Command Receipts
+
+| Query | Purpose |
+| --- | --- |
+| `recur files "bge.studio.**"` | Locate the map and this design |
+| `recur warp slices bge.studio` | Review gate order and readiness |
+| `recur tree bge.studio` | Inspect remaining active records |
+| `recur trace-id bge.studio --scope "bge.studio.**" --format full` | Check the product trace |
+| `recur warp show bge.studio` | Check recorded coverage separately from runtime behavior |
+
+The external composition principle is documented here for standalone checkouts. Recur is optional tooling and has no runtime role.
