@@ -27,7 +27,7 @@ bool Publish(HWND controller) {
     std::vector<WireItem> wire;
     published.clear();
     for (const auto& item : list) {
-        if (item.id.rfind("project.",0)==0) continue; // Modal editors belong to the local window.
+        if (item.id.rfind("project.",0)==0 || item.id=="physics.footfall") continue; // Modal editors belong to the local window.
         if (wire.size() == maxActions) break;
         WireItem row{};
         if (item.id.size() >= sizeof(row.id) || item.group.size() >= sizeof(row.group) ||

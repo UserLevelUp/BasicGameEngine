@@ -524,6 +524,8 @@ std::mutex g_sceneGeometryMutex;
 std::atomic<BgeRendererApi> g_rendererApi = BgeRendererApi::DirectX12;
 bool BgeUsesDx12() { return g_rendererApi.load()==BgeRendererApi::DirectX12; }
 bool g_fuzzDemoRequested = false;
+bool g_footfall = false;
+namespace FootHost { void key(WPARAM,bool); }
 bge::fuzz::Revision<BGE_OBJECT_SLOT_COUNT> g_fuzzRevision;
 bool g_ballAdded = false;
 bool g_ballAnimationRunning = false;
@@ -1310,13 +1312,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     Studio::Initialize();
     ActiveMenu::Initialize();
     InitializeSelectedRenderer(g_hWnd);
-    if (g_fuzzDemoRequested) {
+    if (g_fuzzDemoRequested && !g_footfall) {
         std::wstring status;
         ExecuteCommandText(L"fuzzball demo", status);
         LogRendererMessage("[bge.physics.fuzzball] " + Narrow(status));
         SyncBallControls();
     }
-    ProcessPlayerRuntimeAutomation();
+    if (!g_footfall) ProcessPlayerRuntimeAutomation();
     ActiveMenu::Populate();
     LogRuntimeSceneState();
 
@@ -1340,6 +1342,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (g_footfall && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
+            if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
+                FootHost::key(msg.wParam,msg.message==WM_KEYDOWN);
+            continue;
+        }
         if (!g_playerRuntimeMode && msg.message == WM_SYSKEYDOWN && msg.wParam == 'N'
             && (msg.lParam & (1LL << 29)) && GetAncestor(msg.hwnd, GA_ROOT) == g_hWnd) {
             if (!(msg.lParam & (1LL << 30))) ActiveMenu::Open(g_hWnd);
@@ -7284,6 +7291,12 @@ void ParseRuntimeArgs()
 
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
+        if (arg == L"--footfall-demo") {
+            g_footfall = true;
+            g_playerRuntimeMode = true;
+            g_playerRuntimeTitle = L"Footfall";
+            continue;
+        }
         if (arg == L"--fuzzball-demo") {
             g_fuzzDemoRequested = true;
             g_workerRoleRequested = true;
@@ -9294,6 +9307,7 @@ void LogRuntimeSceneState()
 }
 
 #include "../include/BgeFuzzballHost.inl"
+#include "../include/BgeFootfallHost.inl"
 
 void ApplyBallStateToRenderer()
 {
@@ -9612,6 +9626,7 @@ void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT
 
 void TickActiveRenderer(double deltaMilliseconds)
 {
+    if (g_footfall) { FootHost::tick(deltaMilliseconds); return; }
     // trigger: bge.physics.fuzzball.owner
     const bool simulated = FuzzHost::tick(deltaMilliseconds, g_steppingFrame);
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
@@ -10119,6 +10134,11 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         return true;
     }
 
+    if (command == L"footfall") {
+        const bool ok = FootHost::command(tokens,statusText);
+        logCommand(Narrow(statusText));
+        return ok;
+    }
     if (command == L"fuzzball") {
         bool ok = FuzzHost::command(tokens, statusText);
         logCommand(Narrow(statusText));
@@ -14554,6 +14574,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_KILLFOCUS:
+        if (g_footfall) FootHost::key(0,false);
         ClearBgeVectorShipInputState();
         break;
 

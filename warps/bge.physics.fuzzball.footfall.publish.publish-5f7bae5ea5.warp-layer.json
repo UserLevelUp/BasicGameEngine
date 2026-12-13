@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.physics.fuzzball.footfall",
+  "slice_id": "publish",
+  "contract_hash": "contract:bge.physics.fuzzball.footfall.publish:v1",
+  "attempt_id": "publish-5f7bae5ea5",
+  "result_state": "accepted",
+  "result_hash": "tree:5f7bae5ea52ae367cf7881c16f0c3ed99be89c32",
+  "evidence": {
+    "publish": [
+      "docs/bge.physics.fuzzball.footfall.current.md"
+    ]
+  },
+  "reason": null
+}

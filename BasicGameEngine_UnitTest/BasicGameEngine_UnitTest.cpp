@@ -272,3 +272,4 @@ namespace BasicGameEngine_UnitTests
 #include "FuzzballTests.inl"
 #include "NodeMenuTests.inl"
 #include "OrbitTests.inl"
+#include "FootfallTests.inl"
