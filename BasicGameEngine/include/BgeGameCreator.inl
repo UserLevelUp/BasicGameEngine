@@ -24,7 +24,7 @@ static Path Directory() {
     if (FAILED(SHGetFolderPathW(nullptr,CSIDL_PERSONAL,nullptr,SHGFP_TYPE_CURRENT,value))) return {};
     return Path(value)/L"BasicGameEngine"/L"Games";
 }
-static bool Load(const Path& path,Project& project) {
+template<class Recipe> static bool Load(const Path& path,Recipe& project) {
     std::error_code ec;
     if (std::filesystem::file_size(path,ec)>32768 || ec) return false;
     std::ifstream input(path,std::ios::binary);
@@ -38,7 +38,7 @@ static bool Load(const Path& path,Project& project) {
         }
         text.swap(lf);
     }
-    return Project::Parse(text,project);
+    return Recipe::Parse(text,project);
 }
 // Serialize competing BGE saves across editor processes. Never wait on the
 // simulation or hold this lock during a dialog, file picker or player launch.
@@ -51,7 +51,8 @@ struct SaveGuard {
         if (handle) CloseHandle(handle);
     }
 };
-static bool Save(Document& doc,const Project& updated,std::wstring& error) {
+template<class Doc,class Recipe>
+static bool SaveProject(Doc& doc,const Recipe& updated,const wchar_t* extension,std::wstring& error) {
     if (!updated.Valid()) { error=L"Use a title of 1-24 letters, numbers, spaces or hyphens."; return false; }
     SaveGuard guard;
     if (!guard.Locked()) { error=L"Another editor is saving. Try again."; return false; }
@@ -64,7 +65,7 @@ static bool Save(Document& doc,const Project& updated,std::wstring& error) {
     std::replace(stem.begin(),stem.end(),L' ',L'-');
     Path destination=doc.path;
     if (!creating) {
-        Project prior;
+        Recipe prior;
         if (!Load(destination,prior) || prior.Script()!=doc.data.Script()) {
             error=L"File changed on disk. Open it again before editing."; return false;
         }
@@ -80,7 +81,7 @@ static bool Save(Document& doc,const Project& updated,std::wstring& error) {
     if (stream) {
         if (creating) {
             for (int i=1;i<=999;++i) {
-                destination=folder/(stem+(i==1?L"":L"-"+std::to_wstring(i))+L".commands");
+                destination=folder/(stem+(i==1?L"":L"-"+std::to_wstring(i))+extension);
                 saved=MoveFileExW(tmp,destination.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
                 if (saved || (GetLastError()!=ERROR_ALREADY_EXISTS && GetLastError()!=ERROR_FILE_EXISTS)) break;
             }
@@ -88,7 +89,11 @@ static bool Save(Document& doc,const Project& updated,std::wstring& error) {
     }
     if (!saved) { DeleteFileW(tmp); error=L"Save failed. Check the folder and file permissions."; return false; }
     doc={updated,destination};
-    LogRendererMessage("[bge.ui.menu.new-game] saved layout="+updated.cells+" file="+Narrow(destination.wstring()));
+    return true;
+}
+static bool Save(Document& doc,const Project& updated,std::wstring& error) {
+    if (!SaveProject(doc,updated,L".commands",error)) return false;
+    LogRendererMessage("[bge.ui.menu.new-game] saved layout="+updated.cells+" file="+Narrow(doc.path.wstring()));
     return true;
 }
 

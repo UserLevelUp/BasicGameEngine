@@ -3,7 +3,7 @@ include("menu-helpers.jl")
 @testset "Active engine menus" begin
     for renderer in (12,11)
         worker(renderer) do h,session,logtext,dir
-            @test labels(bar(h))==["File","Edit","Scene","Animation","Physics","Game","View","Tools","Help"]
+            @test labels(bar(h))==["File","Edit","Scene","Level","Animation","Physics","Game","View","Tools","Help"]
             @test action(section(h,"View"),"DirectX $renderer").checked
             @test sendcmd(h,"menu list")
             @test !sendcmd(h,"menu run physics.off")

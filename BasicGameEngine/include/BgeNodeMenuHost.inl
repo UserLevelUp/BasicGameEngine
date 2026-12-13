@@ -4,6 +4,8 @@
 // then evaluate contributions and dispatch without holding that lock.
 #include "BgeNodeMenu.h"
 #include "BgeGameCreator.inl"
+#include "BgeLevelDesigner.inl"
+#include "BgeMenuFeatures.inl"
 
 namespace ActiveMenu {
 using namespace BgeNodeMenu;
@@ -24,6 +26,33 @@ struct Context {
     std::string selection;
 };
 static Context state;
+
+void SyncFeatureMenus() {
+    if (!bar || !(g_isController || CurrentProcessOwnsGameLoop())) return;
+    using namespace MenuFeatures;
+    refresh();
+    auto toggle=[](std::string group,const wchar_t* label,const char* before,bool show) {
+        for (int n=0;n<GetMenuItemCount(bar);++n) {
+            auto it=sections.find(GetSubMenu(bar,n));
+            if (it==sections.end()) continue;
+            if (it->second==group) {
+                if (!show && DeleteMenu(bar,n,MF_BYPOSITION)) sections.erase(it);
+                return;
+            }
+            if (show && it->second==before) {
+                auto menu=CreatePopupMenu();
+                if (menu && InsertMenuW(bar,n,MF_BYPOSITION|MF_POPUP,reinterpret_cast<UINT_PTR>(menu),label))
+                    sections[menu]=group;
+                else if (menu) DestroyMenu(menu);
+                return;
+            }
+        }
+    };
+    toggle("Level",L"&Level","Animation",features[Levels].enabled);
+    toggle("Game",L"&Game","View",features[Examples].enabled || features[Orbit].enabled);
+    toggle("Physics",L"&Physics",features[Examples].enabled || features[Orbit].enabled?"Game":"View",
+           features[Fuzz].enabled || features[Foot].enabled);
+}
 
 void Attach(HWND window) {
     if (g_playerRuntimeMode || !GetMenu(window)) return;
@@ -52,6 +81,7 @@ void Attach(HWND window) {
     }
     append("Tools",L"&Tools");
     if (g_isController) append("Window",L"&Window");
+    SyncFeatureMenus();
     DrawMenuBar(window);
 }
 
@@ -285,6 +315,8 @@ void Initialize() {
     if (!root || !bar) return;
     if (g_isController || CurrentProcessOwnsGameLoop()) {
         GameCreator::Register(root);
+        LevelDesigner::Register(root);
+        MenuFeatures::registerItems(root);
         Add(BgeRoleNodes(),root,{"physics.footfall","Physics","Footfall - stone and switch"},FootHost::launch);
     }
     if (g_isController) Controller();
@@ -308,6 +340,9 @@ std::vector<Item> Items() {
     Refresh();
     auto list = Snapshot(BgeRoleNodes(),root);
     AppendWorker(list);
+    list.erase(std::remove_if(list.begin(),list.end(),[](const Item& i) {
+        return !MenuFeatures::allows(i.id);
+    }),list.end());
     return list;
 }
 
@@ -317,6 +352,7 @@ static void CompactResult(bool ok,const std::wstring& message) {
 #include "BgeWindowStatus.inl"
 
 static bool Invoke(const Item& item, std::wstring& status) {
+    if (!MenuFeatures::allows(item.id,true)) {status=L"Feature disabled";return false;}
     static bool busy = false;
     if (busy) { status = L"Menu action already running"; return false; }
     busy = true;
@@ -406,6 +442,13 @@ void Fill(HMENU menu, const std::string& section, const std::vector<Item>& items
                     flags,it->second,WidenUtf8(item.label).c_str());
     }
     if (resource && position) InsertMenuW(menu,position,MF_BYPOSITION|MF_SEPARATOR,0,nullptr);
+    if (section=="Game" && !position && MenuFeatures::features[MenuFeatures::Orbit].enabled) {
+        auto id=identities.find("project.new");
+        if (id!=identities.end()) {
+            AppendMenuW(menu,MF_STRING,id->second,L"New Space Rocks game...");
+            return;
+        }
+    }
     if (!resource && !position) AppendMenuW(menu,MF_GRAYED,0,g_isController ?
         L"Open Game Loop from Window" : L"Unavailable in this mode");
 }
@@ -415,6 +458,32 @@ void Populate(HMENU menu) {
     const auto items = Items();
     for (const auto& section : sections)
         if (!menu || section.first == menu) Fill(section.first,section.second,items);
+}
+
+// Populate the native bar once the worker publishes its live OpNodes, even
+// before the first menu is opened. Never rebuild an active popup.
+void RefreshDesktop() {
+    if (!bar || expecting || (!g_isController && !CurrentProcessOwnsGameLoop())) return;
+    GUITHREADINFO info{sizeof(info)};
+    if (!GetGUIThreadInfo(GetCurrentThreadId(),&info) || (info.flags&GUI_INMENUMODE)) return;
+    // The same settings file can be changed by a different editor process.
+    if (MenuFeatures::changed()) {
+        SyncFeatureMenus();
+        Populate();
+        DrawMenuBar(g_hWnd);
+    }
+    if (!g_isController || !g_desktopLaunch) return;
+    static DWORD connected=0;
+    RefreshWorkers();
+    if (!registryReady) return;
+    auto scene=Worker(L"bge.game-loop");
+    DWORD pid=scene.running && scene.window && scene.heartbeatAgeMs<5000?scene.pid:0;
+    if (pid==connected) return;
+    auto items=Items();
+    if (pid && std::none_of(items.begin(),items.end(),[](const Item& i){return i.id.rfind("remote.",0)==0;}))
+        return;
+    for (const auto& section:sections) Fill(section.first,section.second,items);
+    connected=pid;
 }
 
 constexpr UINT openMessage = WM_APP + 83;

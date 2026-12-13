@@ -525,6 +525,9 @@ std::atomic<BgeRendererApi> g_rendererApi = BgeRendererApi::DirectX12;
 bool BgeUsesDx12() { return g_rendererApi.load()==BgeRendererApi::DirectX12; }
 bool g_fuzzDemoRequested = false;
 bool g_footfall = false;
+bool g_desktopLaunch = false;
+std::wstring g_levelFile;
+namespace LevelRuntime { bool load(const std::wstring&);void key(WPARAM,bool); }
 namespace FootHost { void key(WPARAM,bool); }
 bge::fuzz::Revision<BGE_OBJECT_SLOT_COUNT> g_fuzzRevision;
 bool g_ballAdded = false;
@@ -1209,7 +1212,7 @@ namespace ActiveMenu {
     void Open(HWND);
 }
 void UpdateRoleWindowTitle(HWND hWnd);
-void LaunchWorkerRole(const std::wstring& role);
+void LaunchWorkerRole(const std::wstring& role, bool background=false);
 void LaunchBasicGameStack();
 bool EnsureCoordMutex();
 void PruneStaleWorkersLocked(SharedMemoryData* sharedData);
@@ -1228,6 +1231,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     InitializeObjectSlots();
     LoadConfig();  // Pass A: read bge.toml (toggles diagnostics; defaults preserved if absent)
     ParseRuntimeArgs();
+    if (!g_levelFile.empty()) {
+        if (!LevelRuntime::load(g_levelFile)) {
+            LogRendererMessage("[bge.ui.menu.level] invalid level file");
+            return 2;
+        }
+        g_footfall=false;
+        g_fuzzDemoRequested=false;
+    }
     if (g_studioRequested || g_materialHost) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (g_materialHost) {
         HANDLE parent = OpenProcess(SYNCHRONIZE,FALSE,g_materialHost);
@@ -1318,11 +1329,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         LogRendererMessage("[bge.physics.fuzzball] " + Narrow(status));
         SyncBallControls();
     }
-    if (!g_footfall) ProcessPlayerRuntimeAutomation();
+    if (!g_footfall && g_levelFile.empty()) ProcessPlayerRuntimeAutomation();
     ActiveMenu::Populate();
     LogRuntimeSceneState();
 
     if (g_isController) {
+        if (g_desktopLaunch && !g_launchBasicGameStack && g_launchRoles.empty() &&
+            GetPrivateProfileIntW(L"MenuFeatures",L"startup",1,BgeUserSettingsPath().c_str()))
+            LaunchWorkerRole(L"bge.game-loop",true);
         if (g_launchBasicGameStack) {
             LaunchBasicGameStack();
         }
@@ -1342,6 +1356,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (!g_levelFile.empty() && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
+            if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
+                LevelRuntime::key(msg.wParam,msg.message==WM_KEYDOWN);
+            continue;
+        }
         if (g_footfall && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
             if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
                 FootHost::key(msg.wParam,msg.message==WM_KEYDOWN);
@@ -7291,6 +7310,13 @@ void ParseRuntimeArgs()
 
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
+        if (arg == L"--editor") {g_desktopLaunch=true;continue;}
+        if (arg == L"--level-file" && i+1<argc) {
+            g_levelFile=argv[++i];
+            g_playerRuntimeMode=true;
+            g_playerRuntimeTitle=L"Level Player";
+            continue;
+        }
         if (arg == L"--footfall-demo") {
             g_footfall = true;
             g_playerRuntimeMode = true;
@@ -7619,6 +7645,8 @@ void ParseRuntimeArgs()
         }
     }
 
+    if (argc==1 || (argc==3 && (std::wstring(argv[1])==L"--renderer" ||
+                                std::wstring(argv[1])==L"--render-api"))) g_desktopLaunch=true;
     if (!g_playerRuntimeMode && argc == 1 && HasEmbeddedGameScriptResource()) {
         g_playerRuntimeMode = true;
         if (g_playerRuntimeTitle.empty()) {
@@ -7821,7 +7849,7 @@ bool WorkerRoleIsRunning(const std::wstring& role)
     return false;
 }
 
-void LaunchWorkerRole(const std::wstring& role)
+void LaunchWorkerRole(const std::wstring& role, bool background)
 {
     if (!g_isController || role.empty()) {
         return;
@@ -7851,7 +7879,12 @@ void LaunchWorkerRole(const std::wstring& role)
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
+    if (background) {
+        startup.dwFlags=STARTF_USESHOWWINDOW;
+        startup.wShowWindow=SW_SHOWMINNOACTIVE;
+    }
     if (CreateProcessW(exe.c_str(), buffer.data(), NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
+        if (background) LogRendererMessage("[bge.ui.menu.level] scene pid="+std::to_string(process.dwProcessId));
         AddControllerHistory(L"Launch -> " + role, LaunchCommandDetail(role));
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
@@ -9308,6 +9341,7 @@ void LogRuntimeSceneState()
 
 #include "../include/BgeFuzzballHost.inl"
 #include "../include/BgeFootfallHost.inl"
+#include "../include/BgeLevelRuntime.inl"
 
 void ApplyBallStateToRenderer()
 {
@@ -9626,6 +9660,7 @@ void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT
 
 void TickActiveRenderer(double deltaMilliseconds)
 {
+    if (!g_levelFile.empty()) { LevelRuntime::tick(deltaMilliseconds); return; }
     if (g_footfall) { FootHost::tick(deltaMilliseconds); return; }
     // trigger: bge.physics.fuzzball.owner
     const bool simulated = FuzzHost::tick(deltaMilliseconds, g_steppingFrame);
@@ -14473,6 +14508,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_INITMENUPOPUP:
         if (!HIWORD(lParam)) ActiveMenu::Populate(reinterpret_cast<HMENU>(wParam));
         break;
+    case WM_APP+86:
+        ActiveMenu::SyncFeatureMenus();
+        ActiveMenu::Populate();
+        DrawMenuBar(hWnd);
+        return 0;
     case ActiveMenu::queryMenu:
         return ActiveMenu::Publish(reinterpret_cast<HWND>(wParam)) ? TRUE : FALSE;
     case ActiveMenu::openMessage:
@@ -14575,11 +14615,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     case WM_KILLFOCUS:
         if (g_footfall) FootHost::key(0,false);
+        if (!g_levelFile.empty()) LevelRuntime::key(0,false);
         ClearBgeVectorShipInputState();
         break;
 
     case WM_TIMER:
-        if (wParam == 1) ActiveMenu::Tick();
+        if (wParam == 1) {
+            ActiveMenu::RefreshDesktop();
+            ActiveMenu::Tick();
+        }
         AdvanceSoundSlotLoop();
         if (g_isController) {
             ProcessControllerUiAutomation();

@@ -24,6 +24,7 @@ static void Report(bool ok,const std::wstring& message) {
 }
 
 static void RefreshPlayerTitle() {
+    if (!g_levelFile.empty()) { LevelRuntime::caption();return; }
     if (g_footfall) {
         std::wstring caption=L"Footfall | "+RendererLabel();
         {

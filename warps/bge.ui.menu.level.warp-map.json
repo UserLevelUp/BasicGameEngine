@@ -1,0 +1,80 @@
+{
+  "bubble_uuid": "01a26ec1-4c9d-75ac-9deb-5485140c4eb2",
+  "current_slice": "startup",
+  "goal": "Open selected engine tools on startup and compose playable puzzle rooms from the menu",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #35",
+    "Remember selected menu features",
+    "Use real sensor contacts",
+    "Keep play and edit isolated",
+    "Preserve existing games"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "startup",
+      "slice_uuid": "01a26ec1-4c9d-75ac-9deb-54868e25fcb9",
+      "contract_hash": "contract:bge.ui.menu.level.startup:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "startup"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "compose",
+      "slice_uuid": "01a26ec1-4c9d-75ac-9deb-5487a9ebdb53",
+      "contract_hash": "contract:bge.ui.menu.level.compose:v1",
+      "depends_on": [
+        "startup"
+      ],
+      "evidence_gates": [
+        "compose"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "store",
+      "slice_uuid": "01a26ec1-4c9d-75ac-9deb-5488bb4a9500",
+      "contract_hash": "contract:bge.ui.menu.level.store:v1",
+      "depends_on": [
+        "compose"
+      ],
+      "evidence_gates": [
+        "store"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "play",
+      "slice_uuid": "01a26ec1-4c9d-75ac-9deb-548937851fcc",
+      "contract_hash": "contract:bge.ui.menu.level.play:v1",
+      "depends_on": [
+        "store"
+      ],
+      "evidence_gates": [
+        "play"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "verify",
+      "slice_uuid": "01a26ec1-4c9d-75ac-9deb-548a0b981218",
+      "contract_hash": "contract:bge.ui.menu.level.verify:v1",
+      "depends_on": [
+        "play"
+      ],
+      "evidence_gates": [
+        "verify"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.level"
+}

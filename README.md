@@ -3,3 +3,11 @@ BasicGameEngine
 Has a very basic game loop and a Microsoft Windows c++ tested in Windows Server 2022 and Windows 10.
 
 You have to run it in admin mode because of Mutex operations.
+
+## Start designing
+
+Open **Tools → Features** to choose the commands available at launch.
+Choose **File → New Level Game** for a pressure puzzle or **File → New Game** for Space Rocks.
+
+- [Create, save and play a pressure puzzle](docs/bge.ui.menu.level.current.md)
+- [Create a space game](docs/create-a-space-game.md)
