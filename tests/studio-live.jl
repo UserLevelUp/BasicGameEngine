@@ -191,3 +191,43 @@ end
         end
     end
 end
+
+function panel_in(h)
+    ccall((:FindWindowExW,"user32"),HWND,(HWND,HWND,Cwstring,HWND),h,C_NULL,"Bge.MaterialPanel",C_NULL)
+end
+function press(h,id)
+    child = ccall((:GetDlgItem,"user32"),HWND,(HWND,Cint),h,id)
+    @assert child != C_NULL
+    ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),child,0xf5,0,0)
+end
+@testset "Studio exchange through detached panel" begin
+    worker("dx11";extra=["--studio"]) do h,a,logtext,dir
+        @test sendcmd(h,"opnode studio material")
+        panel = panel_in(h)
+        @test panel != C_NULL
+        press(panel,2)
+        sleep(.2)
+        @test sendcmd(h,"opnode studio.material state")
+        @test occursin("revision 2 #fa9747",logtext())
+        for i in 1:2
+            press(panel,6)
+            @test waitfor(() -> count("[Studio] material pid=",logtext()) == i)
+            pid = parse(UInt32,last(collect(eachmatch(r"\[Studio\] material pid=(\d+)",logtext()))).captures[1])
+            @test waitfor(() -> window(pid) != C_NULL)
+            detached = window(pid)
+            @test detached != h
+            if i == 1
+                press(detached,3)
+                sleep(.2)
+                press(detached,6)
+            else
+                ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),detached,0x10,0,0)
+            end
+            @test waitfor(() -> count("[Studio] material docked",logtext()) == i)
+            @test ccall((:IsWindowVisible,"user32"),Cint,(HWND,),panel) != 0
+            @test sendcmd(h,"opnode studio.material state")
+            @test count("revision 3 #9382ff",logtext()) == i
+            @test count("[Studio] focus restored",logtext()) == i
+        end
+    end
+end
