@@ -12,8 +12,6 @@ public:
     // Release an instance mutex
     void ReleaseInstanceMutex(const std::wstring& name);
 
-    // Get the count of active instances
-    int GetInstanceCount() const;
 
     // Destructor to clean up all mutexes
     ~WindowMutexMgr();

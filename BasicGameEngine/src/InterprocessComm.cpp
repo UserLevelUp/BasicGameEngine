@@ -79,9 +79,6 @@ bool InterprocessComm::CreateSharedMemory() {
         return false;
     }
 
-    // Check if the memory mapping object already exists or not
-    bool alreadyExists = (GetLastError() == ERROR_ALREADY_EXISTS);
-
     pSharedMemory = MapViewOfFile(
         hMapFile,               // Handle to map object
         FILE_MAP_ALL_ACCESS,    // Read/write permission
@@ -95,11 +92,7 @@ bool InterprocessComm::CreateSharedMemory() {
         return false;
     }
 
-    // If this is a new shared memory (not previously existing), initialize it
-    if (!alreadyExists) {
-        ZeroMemory(pSharedMemory, size); // Initialize the shared memory to zero
-    }
-
+    // Paging-file mappings start zeroed. Another process can already be attached.
     return true;
 }
 
