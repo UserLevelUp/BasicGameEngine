@@ -273,3 +273,4 @@ namespace BasicGameEngine_UnitTests
 #include "NodeMenuTests.inl"
 #include "OrbitTests.inl"
 #include "FootfallTests.inl"
+#include "LevelTests.inl"

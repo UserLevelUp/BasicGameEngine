@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.menu.level",
+  "slice_id": "store",
+  "contract_hash": "contract:bge.ui.menu.level.store:v1",
+  "attempt_id": "store-6c14739a22",
+  "result_state": "accepted",
+  "result_hash": "tree:6c14739a228a8c50dc9e18ab24b7dfc7e11b7be6",
+  "evidence": {
+    "store": [
+      "docs/bge.ui.menu.level.current.md"
+    ]
+  },
+  "reason": null
+}
