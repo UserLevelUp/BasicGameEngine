@@ -1,0 +1,21 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "exchange",
+  "contract_hash": "contract:bge.studio.exchange:v1",
+  "attempt_id": "exchange-0d3d3e82",
+  "result_state": "accepted",
+  "result_hash": "tree:0d3d3e8285a595f3be072944f94a1580e2bc82a3",
+  "evidence": {
+    "isolation": [
+      "docs/bge.studio.current.md"
+    ],
+    "recovery": [
+      "docs/bge.studio.current.md"
+    ],
+    "roundtrip": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

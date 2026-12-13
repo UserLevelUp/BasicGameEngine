@@ -1,0 +1,53 @@
+{
+  "bubble_uuid": "01a26de6-9e3f-7fff-b587-4c81928cfcfa",
+  "current_slice": "contributions",
+  "goal": "Expose safe active OpNode contributions to editor views",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #24",
+    "UI owner only",
+    "dispatch by stable node ID",
+    "reject stale actions"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "contributions",
+      "slice_uuid": "01a26de6-9e8f-76ec-8c1b-6998d9f6e2f2",
+      "contract_hash": "contract:bge.ui.menu.opnodes.contributions:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "contributions"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "lifecycle",
+      "slice_uuid": "01a26de6-9e91-79eb-8c31-55f0835d709b",
+      "contract_hash": "contract:bge.ui.menu.opnodes.lifecycle:v1",
+      "depends_on": [
+        "contributions"
+      ],
+      "evidence_gates": [
+        "lifecycle"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "selection",
+      "slice_uuid": "01a26de6-9e91-7dc2-bbb7-5aab1f80916d",
+      "contract_hash": "contract:bge.ui.menu.opnodes.selection:v1",
+      "depends_on": [
+        "lifecycle"
+      ],
+      "evidence_gates": [
+        "selection"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.opnodes"
+}

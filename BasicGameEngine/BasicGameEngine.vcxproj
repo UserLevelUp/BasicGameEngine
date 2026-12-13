@@ -29,26 +29,26 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -70,6 +70,12 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>$(ProjectDir)x64\$(Configuration)\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(ProjectDir)x64\$(Configuration)\</OutDir>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -78,7 +84,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <EnableModules>true</EnableModules>
-      <BuildStlModules>true</BuildStlModules>
+      <BuildStlModules>false</BuildStlModules>
       <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
       <ForceConformanceInForLoopScope>false</ForceConformanceInForLoopScope>
       <RemoveUnreferencedCodeData>false</RemoveUnreferencedCodeData>
@@ -115,12 +121,12 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <EnableModules>true</EnableModules>
-      <BuildStlModules>true</BuildStlModules>
+      <BuildStlModules>false</BuildStlModules>
       <TreatWChar_tAsBuiltInType>false</TreatWChar_tAsBuiltInType>
       <ForceConformanceInForLoopScope>false</ForceConformanceInForLoopScope>
       <RemoveUnreferencedCodeData>false</RemoveUnreferencedCodeData>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(WindowsSDK_IncludePath);$(DXSDK_DIR)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(WindowsSDK_IncludePath);$(DXSDK_DIR)Include;$(ProjectDir)..\third_party\dear-imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -150,6 +156,8 @@
     <ClInclude Include="include\BasicGameEngine.h" />
     <ClInclude Include="include\BasicGameRoleOperation.h" />
     <ClInclude Include="include\BgeGameModule.h" />
+    <ClInclude Include="include\BgeDearImGuiAdapter.h" />
+    <ClInclude Include="include\BgeGlassUi.h" />
     <ClInclude Include="include\BgeScenePrimitives.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="include\DirectX11BouncingBallOperation.h" />
@@ -168,11 +176,19 @@
     <ClInclude Include="include\UserPrivilegeMgr.h" />
     <ClInclude Include="include\WindowMutex.h" />
     <ClInclude Include="include\WindowMutexMgr.h" />
+    <ClInclude Include="include\BgeHierarchy.h" />
+    <ClInclude Include="include\BgeStudio.inl" />
+    <ClInclude Include="include\BgeMaterialExchange.h" />
+    <ClInclude Include="include\BgeMaterialPanel.h" />
+    <ClInclude Include="include\BgeMeshPreview.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\AsteroidGameModule.cpp" />
     <ClCompile Include="src\BgeScenePrimitives.cpp" />
+    <ClCompile Include="src\BgeDearImGuiAdapter.cpp" />
+    <ClCompile Include="src\BgeGlassUi.cpp" />
     <ClCompile Include="src\BasicGameEngine.cpp" />
+    <ClCompile Include="src\BgeHierarchy.cpp" />
     <ClCompile Include="src\DirectX11BouncingBallRenderer.cpp" />
     <ClCompile Include="src\DirectX12BouncingBallRenderer.cpp" />
     <ClCompile Include="src\InterprocessComm.cpp" />
@@ -184,6 +200,13 @@
     <ClCompile Include="src\UserPrivilegeMgr.cpp" />
     <ClCompile Include="src\WindowMutex.cpp" />
     <ClCompile Include="src\WindowMutexMgr.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\imgui.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\imgui_draw.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\imgui_tables.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\imgui_widgets.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\backends\imgui_impl_win32.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\backends\imgui_impl_dx11.cpp" />
+    <ClCompile Include="..\third_party\dear-imgui\backends\imgui_impl_dx12.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="BasicGameEngine.rc" />
@@ -198,6 +221,13 @@
     </ProjectReference>
     <ProjectReference Include="..\OpNode\OpNode.vcxproj">
       <Project>{bb84b704-82c7-4696-b2b4-b8b5b51f57f7}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\IntiGame\IntiGame.vcxproj">
+      <Project>{4c1f6a4e-2c8b-4f3d-9a71-b06e5a4f8d21}</Project>
+      <!-- Build-order only: the engine loads IntiGame.dll at runtime and must
+           never link against it, so the game stays a removable plugin. -->
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+      <UseLibraryDependencyInputs>false</UseLibraryDependencyInputs>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

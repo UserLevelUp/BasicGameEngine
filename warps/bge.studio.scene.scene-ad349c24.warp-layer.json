@@ -1,0 +1,24 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "scene",
+  "contract_hash": "contract:bge.studio.scene:v1",
+  "attempt_id": "scene-ad349c24",
+  "result_state": "accepted",
+  "result_hash": "tree:ad349c24c70c220cae4d87568d40d175578d2924",
+  "evidence": {
+    "depth": [
+      "docs/bge.studio.current.md"
+    ],
+    "dx11": [
+      "docs/bge.studio.current.md"
+    ],
+    "dx12": [
+      "docs/bge.studio.current.md"
+    ],
+    "transform": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

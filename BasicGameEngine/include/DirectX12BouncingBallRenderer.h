@@ -5,6 +5,9 @@
 #include <vector>
 #include "BgeScenePrimitives.h"
 #include "DirectXIncludes.h"
+#include "BgeMeshPreview.h"
+
+class BgeDearImGuiAdapter;
 
 class DirectX12BouncingBallRenderer {
 public:
@@ -18,7 +21,7 @@ public:
     void Shutdown();
     void Resize();
     void Tick(double deltaMilliseconds);
-    void Render();
+    void Render(const BgeMeshPreview* preview = nullptr);
     void AddBall();
     void SetAnimationRunning(bool running);
     void SetInitialVelocity(float velocityX, float velocityY);
@@ -28,7 +31,9 @@ public:
     void SetObjectSlotState(int slotIndex, const BgeObjectSlotState& slot);
     void SetGhostObjectSlotState(int slotIndex, const BgeObjectSlotState& slot);
     void SetSceneOverlayText(const std::vector<BgeSceneOverlayText>& overlays);
+    void SetSceneGeometry(const std::vector<BgeColorVertex>& vertices);
     bool LoadBackgroundImage(const std::wstring& path);
+    void SetDearImGuiAdapter(BgeDearImGuiAdapter* adapter);
 
     bool IsInitialized() const { return initialized_; }
     bool HasBall() const;
@@ -36,6 +41,10 @@ public:
     const std::wstring& LastError() const { return lastError_; }
 
 private:
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> previewHeap_;
+    Microsoft::WRL::ComPtr<ID3D12Resource> previewDepth_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> previewPipeline_;
+    bool PreparePreview();
     static constexpr UINT FrameCount = 2;
 
     bool CreateDeviceAndSwapChain();
@@ -81,7 +90,9 @@ private:
     std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT> slots_{};
     std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT> ghostSlots_{};
     std::vector<BgeColorVertex> backgroundVertices_;
+    std::vector<BgeColorVertex> sceneGeometryVertices_;
     std::vector<BgeSceneOverlayText> sceneOverlayText_;
+    BgeDearImGuiAdapter* dearImGuiAdapter_ = nullptr;
     int selectedSlot_ = 0;
     bool objectSelectionActive_ = true;
 };

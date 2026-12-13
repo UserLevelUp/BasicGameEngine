@@ -1,0 +1,193 @@
+{
+  "bubble_uuid": "01a26d74-6713-7582-bf9f-f8f35ab9668e",
+  "current_slice": "baseline",
+  "goal": "Compose independent tools through OpNode and shared memory with one simple workspace for pathing and Space Rocks",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "One owner per mutable resource. No foreign pointers or STL objects in mapped records.",
+    "UI, CLI and recipe actions preserve target identity and report actual completion.",
+    "Game-specific behavior belongs in plugins. A closed editor never stops playback.",
+    "Ten is a presentation preference. Keep clip lengths independent of object slots."
+  ],
+  "required_slices": [
+    {
+      "slice_id": "baseline",
+      "slice_uuid": "01a26d76-0858-7749-b7fc-21b60c279b31",
+      "contract_hash": "contract:bge.studio.baseline:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "build",
+        "inventory"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Reproduce the Debug x64 build, inventory runtime ownership and record the two game recipes."
+    },
+    {
+      "slice_id": "runtime",
+      "slice_uuid": "01a26d76-0859-72cd-a295-c7b0716a5c29",
+      "contract_hash": "contract:bge.studio.runtime:v1",
+      "depends_on": [
+        "baseline"
+      ],
+      "evidence_gates": [
+        "build",
+        "step",
+        "session",
+        "audio"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Keep UI dispatch and frame pacing outside the render lock, queue resize, isolate sessions and retain async sound buffers."
+    },
+    {
+      "slice_id": "opnode",
+      "slice_uuid": "01a26d76-0859-7794-a62a-2fd241531fc7",
+      "contract_hash": "contract:bge.studio.opnode:v1",
+      "depends_on": [
+        "runtime"
+      ],
+      "evidence_gates": [
+        "build",
+        "ownership",
+        "dispatch"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Retain a process root. Enforce tree ownership and provide ID-based operation dispatch. Verify detach, invalid moves and destruction."
+    },
+    {
+      "slice_id": "workspace",
+      "slice_uuid": "01a26d76-0859-762a-b745-2371e31482bb",
+      "contract_hash": "contract:bge.studio.workspace:v1",
+      "depends_on": [
+        "opnode"
+      ],
+      "evidence_gates": [
+        "build",
+        "pathing",
+        "space_rocks"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Give the path editor and Space Rocks a compact entry point with focused commands and an escape back to the advanced controls."
+    },
+    {
+      "slice_id": "timeline",
+      "slice_uuid": "01a26d76-0859-783e-916c-fcb9311f6327",
+      "contract_hash": "contract:bge.studio.timeline:v1",
+      "depends_on": [
+        "workspace"
+      ],
+      "evidence_gates": [
+        "build",
+        "boundaries",
+        "live_seek"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Show ten cells per page, with arbitrary sequence lengths. Distinguish frame position from sprite ID and object slot. Test 1, 10, 11 and 23 positions."
+    },
+    {
+      "slice_id": "exchange",
+      "slice_uuid": "01a26d76-0859-7e34-943f-6558ff6bbf6f",
+      "contract_hash": "contract:bge.studio.exchange:v1",
+      "depends_on": [
+        "timeline"
+      ],
+      "evidence_gates": [
+        "roundtrip",
+        "recovery",
+        "isolation"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Publish typed, versioned snapshots using IDs and offsets. Reject stale edits and recover after a writer exits mid-update. Test two simultaneous sessions."
+    },
+    {
+      "slice_id": "panels",
+      "slice_uuid": "01a26d76-0859-7ac9-8868-37808726e186",
+      "contract_hash": "contract:bge.studio.panels:v1",
+      "depends_on": [
+        "exchange"
+      ],
+      "evidence_gates": [
+        "dock",
+        "focus",
+        "restart"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Dock and detach a tool without restarting the worker. Preserve focus, selection, unsaved edits and mixed-DPI resizing."
+    },
+    {
+      "slice_id": "scene",
+      "slice_uuid": "01a26d76-0859-7996-b384-78c5d1f2b09a",
+      "contract_hash": "contract:bge.studio.scene:v1",
+      "depends_on": [
+        "panels"
+      ],
+      "evidence_gates": [
+        "depth",
+        "transform",
+        "dx11",
+        "dx12"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Render a depth-tested indexed cube with a camera, transform and editable material. Keep simulation independent of the graphics API."
+    },
+    {
+      "slice_id": "assets",
+      "slice_uuid": "01a26d76-0859-74dd-b5d5-5dbf7b7dd3d3",
+      "contract_hash": "contract:bge.studio.assets:v1",
+      "depends_on": [
+        "scene"
+      ],
+      "evidence_gates": [
+        "mesh",
+        "shader",
+        "undo"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Publish immutable mesh and texture revisions, compile shaders off the render thread, retain the last good result and undo a sculpt edit."
+    },
+    {
+      "slice_id": "playback",
+      "slice_uuid": "01a26d76-0859-759e-bf84-bf853a1b6221",
+      "contract_hash": "contract:bge.studio.playback:v1",
+      "depends_on": [
+        "assets"
+      ],
+      "evidence_gates": [
+        "rig",
+        "path",
+        "audio",
+        "replay"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Drive a rigged actor along an editable path. Synchronize animation with simulation and mix multiple sounds. Verify pause, step and replay."
+    },
+    {
+      "slice_id": "integration",
+      "slice_uuid": "01a26d76-0859-7400-b268-90135044d33e",
+      "contract_hash": "contract:bge.studio.integration:v1",
+      "depends_on": [
+        "playback"
+      ],
+      "evidence_gates": [
+        "games",
+        "cube",
+        "latency",
+        "shutdown"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "goal": "Run both games and the 3D scene under a standard Windows user. Exercise crash/reconnect, replay hashes and compare frame-time percentiles under active editing."
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.studio"
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "timeline",
+  "contract_hash": "contract:bge.studio.timeline:v1",
+  "attempt_id": "timeline-ed257c2d",
+  "result_state": "accepted",
+  "result_hash": "tree:ed257c2d7cda9da7d81d8af5c93e81abee6816f8",
+  "evidence": {
+    "boundaries": [
+      "docs/bge.studio.current.md"
+    ],
+    "build": [
+      "docs/bge.studio.current.md"
+    ],
+    "live_seek": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

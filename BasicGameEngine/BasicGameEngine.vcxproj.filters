@@ -42,6 +42,9 @@
     <ClInclude Include="include\WindowMutex.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="include\BgeHierarchy.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="include\InterprocessComm.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -66,6 +69,12 @@
     <ClInclude Include="include\BgeGameModule.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="include\BgeDearImGuiAdapter.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\BgeGlassUi.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="include\BgeScenePrimitives.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -86,7 +95,16 @@
     <ClCompile Include="src\BgeScenePrimitives.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\BgeDearImGuiAdapter.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\BgeGlassUi.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\BasicGameEngine.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\BgeHierarchy.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\StatusBar.cpp">
@@ -120,6 +138,27 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\DirectX12BouncingBallRenderer.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\imgui.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\imgui_draw.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\imgui_tables.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\imgui_widgets.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\backends\imgui_impl_win32.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\backends\imgui_impl_dx11.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\third_party\dear-imgui\backends\imgui_impl_dx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

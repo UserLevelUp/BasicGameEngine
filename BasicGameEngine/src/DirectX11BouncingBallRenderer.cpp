@@ -1,18 +1,22 @@
 #include "../include/DirectX11BouncingBallRenderer.h"
+#include "../include/BgeDearImGuiAdapter.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <sstream>
 
 namespace {
 constexpr int kBallSegments = 48;
-constexpr int kBackgroundVertexCapacity = 48 * 27 * 6;
+constexpr int kBackgroundVertexCapacity = BGE_BACKGROUND_MAX_VERTEX_COUNT;
+constexpr int kSceneGeometryVertexCapacity = 8192;
 constexpr int kArrowVertexCapacity = 9;
 constexpr int kOverlayTextVertexCapacity = 32000;
 constexpr int kBallVertexCount = kBallSegments * 3 * BGE_OBJECT_SLOT_COUNT;
 constexpr int kRingVertexCount = kBallSegments * 6 * ((BGE_OBJECT_SLOT_COUNT * 2) + 1);
-constexpr int kMaxVertexCount = kBackgroundVertexCapacity + (kBallVertexCount * 2) + kRingVertexCount + kArrowVertexCapacity + kOverlayTextVertexCapacity;
+constexpr int kMaxVertexCount = kBackgroundVertexCapacity + kSceneGeometryVertexCapacity + (kBallVertexCount * 2) + kRingVertexCount + kArrowVertexCapacity + kOverlayTextVertexCapacity;
+constexpr int kMaxSpriteVertexCount = BGE_OBJECT_SLOT_COUNT * 6;
 constexpr float kPi = 3.14159265358979323846f;
 
 const char* kVertexShaderSource = R"(
@@ -44,6 +48,44 @@ float4 PSMain(PSInput input) : SV_TARGET {
     return input.color;
 }
 )";
+
+const char* kSpriteVertexShaderSource = R"(
+struct VSInput {
+    float2 position : POSITION;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+};
+
+struct PSInput {
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+};
+
+PSInput VSMain(VSInput input) {
+    PSInput output;
+    output.position = float4(input.position, 0.0f, 1.0f);
+    output.uv = input.uv;
+    output.color = input.color;
+    return output;
+}
+)";
+
+const char* kSpritePixelShaderSource = R"(
+Texture2D spriteTexture : register(t0);
+SamplerState spriteSampler : register(s0);
+
+struct PSInput {
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+    float4 color : COLOR;
+};
+
+float4 PSMain(PSInput input) : SV_TARGET {
+    float4 sampled = spriteTexture.Sample(spriteSampler, input.uv);
+    return sampled * input.color;
+}
+)";
 }
 
 DirectX11BouncingBallRenderer::~DirectX11BouncingBallRenderer()
@@ -71,6 +113,24 @@ bool DirectX11BouncingBallRenderer::Initialize(HWND hWnd)
     if (!CreateVertexBuffer()) {
         return false;
     }
+    if (!CreateSpriteShaders()) {
+        return false;
+    }
+    if (!CreateSpriteVertexBuffer()) {
+        return false;
+    }
+
+    // Match the DX12 renderer's rasterizer (CULL_MODE_NONE). The D3D11
+    // default culls back faces, which silently drops mixed-winding stroked
+    // glyphs (e.g. the Runner shape) that DX12 draws fine.
+    D3D11_RASTERIZER_DESC rasterizerDesc{};
+    rasterizerDesc.FillMode = D3D11_FILL_SOLID;
+    rasterizerDesc.CullMode = D3D11_CULL_NONE;
+    rasterizerDesc.DepthClipEnable = TRUE;
+    if (FAILED(device_->CreateRasterizerState(&rasterizerDesc, noCullRasterizerState_.GetAddressOf()))) {
+        lastError_ = L"Failed to create no-cull rasterizer state";
+        return false;
+    }
 
     initialized_ = true;
     return true;
@@ -79,11 +139,25 @@ bool DirectX11BouncingBallRenderer::Initialize(HWND hWnd)
 void DirectX11BouncingBallRenderer::Shutdown()
 {
     initialized_ = false;
+    if (dearImGuiAdapter_) {
+        dearImGuiAdapter_->DetachRenderer();
+        dearImGuiAdapter_ = nullptr;
+    }
     if (context_) {
         context_->ClearState();
     }
 
+    previewDepth_.Reset();
+    previewLayout_.Reset(); previewVS_.Reset(); previewPS_.Reset();
     vertexBuffer_.Reset();
+    spriteVertexBuffer_.Reset();
+    spriteSamplerState_.Reset();
+    spriteTextureView_.Reset();
+    spriteTexture_.Reset();
+    spriteInputLayout_.Reset();
+    spritePixelShader_.Reset();
+    spriteVertexShader_.Reset();
+    noCullRasterizerState_.Reset();
     inputLayout_.Reset();
     alphaBlendState_.Reset();
     pixelShader_.Reset();
@@ -107,12 +181,17 @@ void DirectX11BouncingBallRenderer::Resize()
         return;
     }
 
+    const bool reattachDearImGui = dearImGuiAdapter_ && dearImGuiAdapter_->IsVisible();
+    if (reattachDearImGui) {
+        dearImGuiAdapter_->DetachRenderer();
+    }
     if (context_) {
         ID3D11RenderTargetView* nullTarget = nullptr;
         context_->OMSetRenderTargets(1, &nullTarget, nullptr);
     }
     renderTargetView_.Reset();
 
+    previewDepth_.Reset();
     HRESULT hr = swapChain_->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr)) {
         SetError(L"IDXGISwapChain::ResizeBuffers", hr);
@@ -120,6 +199,9 @@ void DirectX11BouncingBallRenderer::Resize()
     }
 
     CreateRenderTarget();
+    if (reattachDearImGui && renderTargetView_) {
+        dearImGuiAdapter_->AttachDirectX11(device_.Get(), context_.Get());
+    }
 }
 
 void DirectX11BouncingBallRenderer::Tick(double deltaMilliseconds)
@@ -156,7 +238,7 @@ void DirectX11BouncingBallRenderer::Tick(double deltaMilliseconds)
     BgeUpdateCollisionFlags(slots_);
 }
 
-void DirectX11BouncingBallRenderer::Render()
+void DirectX11BouncingBallRenderer::Render(const BgeMeshPreview* preview)
 {
     if (!initialized_ || !context_ || !renderTargetView_ || !vertexBuffer_) {
         return;
@@ -171,14 +253,29 @@ void DirectX11BouncingBallRenderer::Render()
 
     BgeColorVertex* vertices = static_cast<BgeColorVertex*>(mapped.pData);
     int vertexCount = 0;
-    for (const auto& vertex : backgroundVertices_) {
-        if (vertexCount >= kMaxVertexCount) break;
-        vertices[vertexCount++] = vertex;
-    }
+    const bool drawPreview = preview && PreparePreview();
+    if (drawPreview) {
+        static_assert(sizeof(BgeMeshPreview) <= sizeof(BgeColorVertex) * kMaxVertexCount);
+        std::memcpy(vertices, preview, sizeof(*preview));
+    } else {
+        for (const auto& vertex : backgroundVertices_) {
+            if (vertexCount >= kMaxVertexCount) break;
+            vertices[vertexCount++] = vertex;
+        }
 
-    int ballVertexCount = 0;
-    BuildBallVertices(vertices + vertexCount, ballVertexCount);
-    vertexCount += ballVertexCount;
+        // Module-emitted 2D scene geometry (paths, trail dots, etc.).
+        // Drawn after the background mesh and before object slots so the
+        // 10 object slots stay on top. Engine-neutral channel: any module
+        // can paint arbitrary 2D geometry without consuming object slots.
+        for (const auto& vertex : sceneGeometryVertices_) {
+            if (vertexCount >= kMaxVertexCount) break;
+            vertices[vertexCount++] = vertex;
+        }
+
+        int ballVertexCount = 0;
+        BuildBallVertices(vertices + vertexCount, ballVertexCount);
+        vertexCount += ballVertexCount;
+    }
     context_->Unmap(vertexBuffer_.Get(), 0);
 
     std::array<float, 4> clearColor{ 0.05f, 0.07f, 0.10f, 1.0f };
@@ -193,15 +290,86 @@ void DirectX11BouncingBallRenderer::Render()
         context_->OMSetBlendState(alphaBlendState_.Get(), blendFactor, 0xffffffff);
     }
     context_->RSSetViewports(1, &viewport_);
+    if (noCullRasterizerState_) {
+        context_->RSSetState(noCullRasterizerState_.Get());
+    }
     context_->IASetInputLayout(inputLayout_.Get());
     context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context_->IASetVertexBuffers(0, 1, vertexBuffers, &stride, &offset);
     context_->VSSetShader(vertexShader_.Get(), nullptr, 0);
     context_->PSSetShader(pixelShader_.Get(), nullptr, 0);
-    if (vertexCount > 0) {
+    if (drawPreview) {
+        stride = sizeof(BgeMeshPreview::Vertex);
+        context_->OMSetRenderTargets(1,renderTargetView_.GetAddressOf(),previewDepth_.Get());
+        context_->OMSetDepthStencilState(nullptr,0);
+        context_->ClearDepthStencilView(previewDepth_.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+        context_->IASetInputLayout(previewLayout_.Get());
+        context_->IASetVertexBuffers(0,1,vertexBuffers,&stride,&offset);
+        context_->IASetIndexBuffer(vertexBuffer_.Get(),DXGI_FORMAT_R16_UINT,offsetof(BgeMeshPreview,indices));
+        context_->VSSetShader(previewVS_.Get(),nullptr,0);
+        context_->PSSetShader(previewPS_.Get(),nullptr,0);
+        context_->DrawIndexed(36,0,0);
+        context_->OMSetRenderTargets(1,renderTargetView_.GetAddressOf(),nullptr);
+    } else if (vertexCount > 0) {
         context_->Draw(static_cast<UINT>(vertexCount), 0);
     }
+
+    std::array<SpriteVertex, kMaxSpriteVertexCount> spriteVertices{};
+    int spriteVertexCount = BuildSpriteVertices(spriteVertices.data(), static_cast<int>(spriteVertices.size()));
+    if (!drawPreview && spriteVertexCount > 0 && spriteVertexBuffer_ && spriteInputLayout_ && spriteVertexShader_ && spritePixelShader_) {
+        std::wstring spritePath;
+        for (const auto& slot : slots_) {
+            if (slot.visible && !slot.isDeleted && slot.spriteEnabled && !slot.spriteImagePath.empty()) {
+                spritePath = slot.spriteImagePath;
+                break;
+            }
+        }
+
+        if (!spritePath.empty() && EnsureSpriteTextureLoaded(spritePath) && spriteTextureView_) {
+            D3D11_MAPPED_SUBRESOURCE spriteMapped{};
+            hr = context_->Map(spriteVertexBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &spriteMapped);
+            if (SUCCEEDED(hr)) {
+                std::memcpy(spriteMapped.pData, spriteVertices.data(), static_cast<size_t>(spriteVertexCount) * sizeof(SpriteVertex));
+                context_->Unmap(spriteVertexBuffer_.Get(), 0);
+
+                UINT spriteStride = sizeof(SpriteVertex);
+                UINT spriteOffset = 0;
+                ID3D11Buffer* spriteBuffers[] = { spriteVertexBuffer_.Get() };
+                context_->IASetInputLayout(spriteInputLayout_.Get());
+                context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                context_->IASetVertexBuffers(0, 1, spriteBuffers, &spriteStride, &spriteOffset);
+                context_->VSSetShader(spriteVertexShader_.Get(), nullptr, 0);
+                context_->PSSetShader(spritePixelShader_.Get(), nullptr, 0);
+                context_->PSSetShaderResources(0, 1, spriteTextureView_.GetAddressOf());
+                if (spriteSamplerState_) {
+                    context_->PSSetSamplers(0, 1, spriteSamplerState_.GetAddressOf());
+                }
+                context_->Draw(static_cast<UINT>(spriteVertexCount), 0);
+
+                ID3D11ShaderResourceView* nullSrv = nullptr;
+                context_->PSSetShaderResources(0, 1, &nullSrv);
+            }
+        }
+    }
+
+    if (dearImGuiAdapter_) {
+        dearImGuiAdapter_->RenderDirectX11();
+    }
     swapChain_->Present(1, 0);
+}
+
+void DirectX11BouncingBallRenderer::SetDearImGuiAdapter(BgeDearImGuiAdapter* adapter)
+{
+    if (dearImGuiAdapter_ == adapter) {
+        return;
+    }
+    if (dearImGuiAdapter_) {
+        dearImGuiAdapter_->DetachRenderer();
+    }
+    dearImGuiAdapter_ = adapter;
+    if (dearImGuiAdapter_ && initialized_) {
+        dearImGuiAdapter_->AttachDirectX11(device_.Get(), context_.Get());
+    }
 }
 
 void DirectX11BouncingBallRenderer::AddBall()
@@ -258,6 +426,11 @@ void DirectX11BouncingBallRenderer::SetGhostObjectSlotState(int slotIndex, const
 void DirectX11BouncingBallRenderer::SetSceneOverlayText(const std::vector<BgeSceneOverlayText>& overlays)
 {
     sceneOverlayText_ = overlays;
+}
+
+void DirectX11BouncingBallRenderer::SetSceneGeometry(const std::vector<BgeColorVertex>& vertices)
+{
+    sceneGeometryVertices_ = vertices;
 }
 
 bool DirectX11BouncingBallRenderer::LoadBackgroundImage(const std::wstring& path)
@@ -446,7 +619,7 @@ bool DirectX11BouncingBallRenderer::CreateVertexBuffer()
     D3D11_BUFFER_DESC bufferDesc{};
     bufferDesc.ByteWidth = sizeof(BgeColorVertex) * kMaxVertexCount;
     bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
-    bufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    bufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER;
     bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
     HRESULT hr = device_->CreateBuffer(&bufferDesc, nullptr, vertexBuffer_.GetAddressOf());
@@ -456,6 +629,214 @@ bool DirectX11BouncingBallRenderer::CreateVertexBuffer()
     }
 
     return true;
+}
+
+bool DirectX11BouncingBallRenderer::CreateSpriteShaders()
+{
+    Microsoft::WRL::ComPtr<ID3DBlob> vertexShaderBlob;
+    Microsoft::WRL::ComPtr<ID3DBlob> pixelShaderBlob;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
+
+    HRESULT hr = D3DCompile(
+        kSpriteVertexShaderSource,
+        strlen(kSpriteVertexShaderSource),
+        nullptr,
+        nullptr,
+        nullptr,
+        "VSMain",
+        "vs_4_0",
+        D3DCOMPILE_ENABLE_STRICTNESS,
+        0,
+        vertexShaderBlob.GetAddressOf(),
+        errors.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"D3DCompile sprite vertex shader", hr);
+        return false;
+    }
+
+    hr = D3DCompile(
+        kSpritePixelShaderSource,
+        strlen(kSpritePixelShaderSource),
+        nullptr,
+        nullptr,
+        nullptr,
+        "PSMain",
+        "ps_4_0",
+        D3DCOMPILE_ENABLE_STRICTNESS,
+        0,
+        pixelShaderBlob.GetAddressOf(),
+        errors.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"D3DCompile sprite pixel shader", hr);
+        return false;
+    }
+
+    hr = device_->CreateVertexShader(vertexShaderBlob->GetBufferPointer(), vertexShaderBlob->GetBufferSize(), nullptr, spriteVertexShader_.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreateVertexShader sprite", hr);
+        return false;
+    }
+
+    hr = device_->CreatePixelShader(pixelShaderBlob->GetBufferPointer(), pixelShaderBlob->GetBufferSize(), nullptr, spritePixelShader_.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreatePixelShader sprite", hr);
+        return false;
+    }
+
+    D3D11_INPUT_ELEMENT_DESC inputElements[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    };
+
+    hr = device_->CreateInputLayout(
+        inputElements,
+        static_cast<UINT>(std::size(inputElements)),
+        vertexShaderBlob->GetBufferPointer(),
+        vertexShaderBlob->GetBufferSize(),
+        spriteInputLayout_.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreateInputLayout sprite", hr);
+        return false;
+    }
+
+    D3D11_SAMPLER_DESC samplerDesc{};
+    samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+
+    hr = device_->CreateSamplerState(&samplerDesc, spriteSamplerState_.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreateSamplerState sprite", hr);
+        return false;
+    }
+
+    return true;
+}
+
+bool DirectX11BouncingBallRenderer::CreateSpriteVertexBuffer()
+{
+    D3D11_BUFFER_DESC bufferDesc{};
+    bufferDesc.ByteWidth = sizeof(SpriteVertex) * kMaxSpriteVertexCount;
+    bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+    bufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+    HRESULT hr = device_->CreateBuffer(&bufferDesc, nullptr, spriteVertexBuffer_.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreateBuffer sprite", hr);
+        return false;
+    }
+
+    return true;
+}
+
+bool DirectX11BouncingBallRenderer::EnsureSpriteTextureLoaded(const std::wstring& path)
+{
+    if (path.empty()) {
+        return false;
+    }
+    if (spriteTextureView_ && path == spriteTexturePath_) {
+        return true;
+    }
+
+    std::vector<std::uint8_t> pixels;
+    UINT width = 0;
+    UINT height = 0;
+    std::wstring error;
+    if (!LoadImageRgbaPixels(path, pixels, width, height, error)) {
+        lastError_ = L"Sprite texture load failed: " + error;
+        return false;
+    }
+
+    D3D11_TEXTURE2D_DESC textureDesc{};
+    textureDesc.Width = width;
+    textureDesc.Height = height;
+    textureDesc.MipLevels = 1;
+    textureDesc.ArraySize = 1;
+    textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    textureDesc.SampleDesc.Count = 1;
+    textureDesc.Usage = D3D11_USAGE_DEFAULT;
+    textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA initData{};
+    initData.pSysMem = pixels.data();
+    initData.SysMemPitch = width * 4u;
+
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    HRESULT hr = device_->CreateTexture2D(&textureDesc, &initData, texture.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreateTexture2D sprite", hr);
+        return false;
+    }
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+    viewDesc.Format = textureDesc.Format;
+    viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    viewDesc.Texture2D.MipLevels = 1;
+
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> textureView;
+    hr = device_->CreateShaderResourceView(texture.Get(), &viewDesc, textureView.GetAddressOf());
+    if (FAILED(hr)) {
+        SetError(L"ID3D11Device::CreateShaderResourceView sprite", hr);
+        return false;
+    }
+
+    spriteTexture_ = texture;
+    spriteTextureView_ = textureView;
+    spriteTexturePath_ = path;
+    spriteTextureWidth_ = width;
+    spriteTextureHeight_ = height;
+    return true;
+}
+
+int DirectX11BouncingBallRenderer::BuildSpriteVertices(SpriteVertex* vertices, int maxVertexCount) const
+{
+    if (!vertices || maxVertexCount < 6) {
+        return 0;
+    }
+
+    UINT width = (std::max)(ClientWidth(), 1u);
+    UINT height = (std::max)(ClientHeight(), 1u);
+    auto toNdcX = [width](float x) {
+        return (x / static_cast<float>(width)) * 2.0f - 1.0f;
+    };
+    auto toNdcY = [height](float y) {
+        return 1.0f - (y / static_cast<float>(height)) * 2.0f;
+    };
+
+    int count = 0;
+    for (const auto& slot : slots_) {
+        if (!slot.visible || slot.isDeleted || !slot.spriteEnabled || slot.spriteImagePath.empty() || slot.colorA <= 0.0f) {
+            continue;
+        }
+        if (count + 6 > maxVertexCount) {
+            break;
+        }
+
+        float halfW = slot.radius * 3.0f;
+        float halfH = slot.radius * 3.0f;
+        float left = slot.x - halfW;
+        float right = slot.x + halfW;
+        float top = slot.y - halfH;
+        float bottom = slot.y + halfH;
+
+        SpriteVertex tl{ toNdcX(left),  toNdcY(top),    slot.spriteU0, slot.spriteV0, slot.colorR, slot.colorG, slot.colorB, slot.colorA };
+        SpriteVertex tr{ toNdcX(right), toNdcY(top),    slot.spriteU1, slot.spriteV0, slot.colorR, slot.colorG, slot.colorB, slot.colorA };
+        SpriteVertex bl{ toNdcX(left),  toNdcY(bottom), slot.spriteU0, slot.spriteV1, slot.colorR, slot.colorG, slot.colorB, slot.colorA };
+        SpriteVertex br{ toNdcX(right), toNdcY(bottom), slot.spriteU1, slot.spriteV1, slot.colorR, slot.colorG, slot.colorB, slot.colorA };
+
+        vertices[count++] = tl;
+        vertices[count++] = bl;
+        vertices[count++] = tr;
+        vertices[count++] = tr;
+        vertices[count++] = bl;
+        vertices[count++] = br;
+    }
+
+    return count;
 }
 
 void DirectX11BouncingBallRenderer::BuildBallVertices(BgeColorVertex* vertices, int& vertexCount) const
@@ -785,6 +1166,14 @@ void DirectX11BouncingBallRenderer::BuildBallVertices(BgeColorVertex* vertices, 
         else if (slot.shape == BgeObjectShape::Ufo) {
             appendUfoSlot(slot, ghost);
         }
+        else if (slot.shape == BgeObjectShape::Runner) {
+            BgeAppendRunnerGlyph(vertices, vertexCount, kMaxVertexCount,
+                                 slot, ghost, static_cast<float>(width), static_cast<float>(height));
+        }
+        else if (slot.shape == BgeObjectShape::Quipu) {
+            BgeAppendQuipuGlyph(vertices, vertexCount, kMaxVertexCount,
+                                slot, ghost, static_cast<float>(width), static_cast<float>(height));
+        }
         else if (slot.shape == BgeObjectShape::VectorShip) {
             appendVectorShipSlot(slot, ghost);
         }
@@ -827,6 +1216,9 @@ void DirectX11BouncingBallRenderer::BuildBallVertices(BgeColorVertex* vertices, 
     }
 
     for (const auto& slot : slots_) {
+        if (slot.shape == BgeObjectShape::Runner) {
+            continue;
+        }
         if (slot.deleteMarked) {
             appendRing(slot, slot.radius + 3.0f, slot.radius + 6.0f, 1.0f, 0.08f, 0.08f);
         }
@@ -837,7 +1229,9 @@ void DirectX11BouncingBallRenderer::BuildBallVertices(BgeColorVertex* vertices, 
 
     if (objectSelectionActive_ && selectedSlot_ >= 0 && selectedSlot_ < BGE_OBJECT_SLOT_COUNT) {
         const BgeObjectSlotState& selectedSlot = slots_[selectedSlot_];
-        appendRing(selectedSlot, selectedSlot.radius + 8.0f, selectedSlot.radius + 11.0f, 0.25f, 1.0f, 0.45f);
+        if (selectedSlot.shape != BgeObjectShape::Runner) {
+            appendRing(selectedSlot, selectedSlot.radius + 8.0f, selectedSlot.radius + 11.0f, 0.25f, 1.0f, 0.45f);
+        }
     }
 
     if (objectSelectionActive_ && slots_[selectedSlot_].visible && !slots_[selectedSlot_].isDeleted) {
@@ -923,4 +1317,32 @@ UINT DirectX11BouncingBallRenderer::ClientHeight() const
         return 1;
     }
     return static_cast<UINT>((std::max)(rect.bottom - rect.top, 1L));
+}
+bool DirectX11BouncingBallRenderer::PreparePreview()
+{
+    if (!previewLayout_) {
+        Microsoft::WRL::ComPtr<ID3DBlob> vs,ps;
+        if (!BgeCompilePreview(&vs,&ps)) return false;
+        const D3D11_INPUT_ELEMENT_DESC layout[] = {
+            {"POSITION",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,16,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,28,D3D11_INPUT_PER_VERTEX_DATA,0}
+        };
+        if (FAILED(device_->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&previewVS_)) ||
+            FAILED(device_->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&previewPS_)) ||
+            FAILED(device_->CreateInputLayout(layout,3,vs->GetBufferPointer(),vs->GetBufferSize(),&previewLayout_)))
+            return false;
+    }
+    if (!previewDepth_) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = static_cast<UINT>(viewport_.Width);
+        desc.Height = static_cast<UINT>(viewport_.Height);
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_D32_FLOAT;
+        desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        if (FAILED(device_->CreateTexture2D(&desc,nullptr,&texture)) ||
+            FAILED(device_->CreateDepthStencilView(texture.Get(),nullptr,&previewDepth_))) return false;
+    }
+    return true;
 }

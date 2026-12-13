@@ -1,3 +1,4 @@
+#include "../include/BgeDearImGuiAdapter.h"
 // BasicGameEngine.cpp : Defines the entry point for the application.
 
 #include "../include/StatusBarMgr.h"
@@ -15,6 +16,7 @@
 #include <cwctype>
 #include <fstream>      // Pass A: bge.toml config reader
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -35,16 +37,19 @@
 #include "../include/UserPrivilegeMgr.h"
 
 #include "../../OpNode/OpNode.h"
+#include "../include/BgeHierarchy.h"
 #include "../include/BgeGameModule.h"
 #include "../include/BgeAudioPluginOperation.h"
 #include "../include/BgeBreakableRockFieldPluginOperation.h"
 #include "../include/BgeProjectilePluginOperation.h"
 #include "../include/BgeScenePrimitives.h"
 #include "../include/BgeScoreboardPluginOperation.h"
+#include "../include/BgeSpriteSheetAnimatorPluginOperation.h"
 #include "../include/BgeTitleScreenPluginOperation.h"
 #include "../include/BgeVectorShipPluginOperation.h"
 #include "../include/BasicGameRoleOperation.h"
 #include "../include/DirectX11BouncingBallOperation.h"
+#include "../include/BgeFuzzball.h"
 #include "../include/DirectX11BouncingBallRenderer.h"
 #include "../include/DirectX12BouncingBallRenderer.h"
 
@@ -58,10 +63,33 @@ WCHAR szTitle[MAX_LOADSTRING];
 WCHAR szWindowClass[MAX_LOADSTRING];
 
 std::thread gameThread;        // Game loop thread
-std::mutex gameLoopMutex;      // Mutex for synchronizing game loop
+// The render loop is the sole owner of live renderer calls after initialization.
+constexpr UINT BGE_FRAME_READY = WM_APP + 7;
+std::atomic<bool> g_frameNotificationPending{false};
+unsigned g_pendingSteps = 0; // guarded by ballConfigMutex
+thread_local bool g_steppingFrame = false;
+std::mutex g_playbackMutex;
+std::vector<unsigned char> g_currentWav;
 std::mutex ballConfigMutex;
-bool isFocused = true;         // Indicates whether this instance is focused
-bool shouldRun = true;         // Controls the main game loop
+
+std::unique_ptr<BgeDearImGuiAdapter> g_dearImGuiAdapter;
+std::shared_ptr<BgeUiWindowMgr> g_uiWindowManager = BgeUiWindowMgr::CreateWorkbench();
+std::shared_ptr<BgeUiThemeMgr> g_uiThemeManager = std::make_shared<BgeUiThemeMgr>();
+std::shared_ptr<BgeUiWindowMgr> g_uiSecondaryWindow;
+#include "../include/BgeMaterialPanel.h"
+DWORD g_materialHost = 0;
+bool g_studioRequested = false;
+bool g_studioVisible = false;
+namespace Studio { void Initialize(); void Show(bool); void Hint(const std::wstring&); bool Key(const MSG&); }
+std::atomic<bool> g_dearImGuiAttachRequested{false};
+
+std::string Narrow(const std::wstring& value);
+void InitializeDearImGuiAdapter(HWND hWnd);
+void ShutdownDearImGuiAdapter();
+void AttachDearImGuiToActiveRenderer();
+bool HandleDearImGuiMessage(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+std::atomic<bool> isFocused{true};         // Indicates whether this instance is focused
+std::atomic<bool> shouldRun{true}; // Shared stop signal for the runtime thread
 bool isPaused = false;         // Indicates whether the game is paused
 
 double lineX = 10.0; // Initial X position of the line
@@ -130,6 +158,7 @@ constexpr int IDC_BGE_ASTEROID_APPLY_RGBA = 42924;
 constexpr int IDC_BGE_ASTEROID_APPLY_SHAPE = 42925;
 constexpr int IDC_BGE_ASTEROID_STATUS = 42926;
 constexpr int IDC_BGE_ASTEROID_GAME_PRESET = 42927;
+constexpr int IDC_BGE_SELECTED_GAME_COMBO = 42928;
 constexpr int IDC_BGE_ASTEROID_GAME_WORKER = 42930;
 constexpr int IDC_BGE_ASTEROID_FIRE = 42931;
 constexpr int IDC_BGE_ASTEROID_HYPERSPACE = 42932;
@@ -138,6 +167,31 @@ constexpr int IDC_BGE_ASTEROID_RESUME = 42934;
 constexpr int IDC_BGE_ASTEROID_TITLE = 42935;
 constexpr int IDC_BGE_ASTEROID_HUD = 42936;
 constexpr int IDC_BGE_ASTEROID_COMMANDS = 42937;
+constexpr int IDC_BGE_OPEN_SPRITE_MANAGER = 42938;
+constexpr int IDC_BGE_SPRITE_MANAGER_STATUS = 42940;
+constexpr int IDC_BGE_SPRITE_MANAGER_LIST = 42941;
+constexpr int IDC_BGE_SPRITE_ID = 42942;
+constexpr int IDC_BGE_SPRITE_IMAGE = 42943;
+constexpr int IDC_BGE_SPRITE_COLUMNS = 42944;
+constexpr int IDC_BGE_SPRITE_ROWS = 42945;
+constexpr int IDC_BGE_SPRITE_FRAME_W = 42946;
+constexpr int IDC_BGE_SPRITE_FRAME_H = 42947;
+constexpr int IDC_BGE_SPRITE_GROUP = 42948;
+constexpr int IDC_BGE_SPRITE_COMBO = 42949;
+constexpr int IDC_BGE_SPRITE_VERSION = 42950;
+constexpr int IDC_BGE_SPRITE_CREATE = 42951;
+constexpr int IDC_BGE_SPRITE_REGISTER = 42952;
+constexpr int IDC_BGE_SPRITE_IMPORT_PLUGIN = 42953;
+constexpr int IDC_BGE_SPRITE_REFRESH = 42954;
+constexpr int IDC_BGE_SPRITE_PERSPECTIVE = 42955;
+constexpr int IDC_BGE_SPRITE_TEMPLATE = 42956;
+constexpr int IDC_BGE_AUTHOR_BUTTON_BASE = 43000;
+constexpr int BGE_AUTHOR_BUTTON_MAX = 24;
+constexpr float BGE_AUTHOR_STRIP_BASE_INSET = 140.0f;
+constexpr int BGE_AUTHOR_STRIP_TOP = 144;
+constexpr int BGE_AUTHOR_BUTTON_HEIGHT = 24;
+constexpr int BGE_AUTHOR_BUTTON_GAP = 6;
+constexpr int BGE_AUTHOR_ROW_STRIDE = 30;
 constexpr ULONG_PTR BGE_COPYDATA_WORKER_COMMAND = 0xB6E00001;
 constexpr ULONG_PTR BGE_COPYDATA_WORKER_TELEMETRY = 0xB6E00002;
 constexpr int BGE_CONTROLLER_ARTIFACT_COUNT = 6;
@@ -158,6 +212,7 @@ constexpr std::array<const wchar_t*, 5> BGE_EDIT_RATE_LABELS = { L"0.25x", L"0.5
 const wchar_t kBgeHistoryWindowClass[] = L"BasicGameEngineHistoryWindow";
 const wchar_t kBgeMappingWindowClass[] = L"BasicGameEngineMappingWindow";
 const wchar_t kBgeAsteroidAlphaWindowClass[] = L"BasicGameEngineAsteroidAlphaWindow";
+const wchar_t kBgeSpriteManagerWindowClass[] = L"BasicGameEngineSpriteManagerWindow";
 const wchar_t kBgeEmbeddedGameScriptResourceName[] = L"BGE_GAME_SCRIPT";
 const wchar_t kBgeEmbeddedFeatureLedgerResourceName[] = L"BGE_FEATURE_LEDGER";
 
@@ -165,6 +220,7 @@ enum class BgeEditMode {
     Translate,
     Resize,
     Rotate,
+    Resolution,
 };
 
 enum class BgeKeyboardFocus {
@@ -212,15 +268,6 @@ struct BgeControllerArtifactSpec {
     bool visualByDefault;
 };
 
-struct BgePluginDescriptor {
-    const wchar_t* id;
-    const wchar_t* kind;
-    const wchar_t* summary;
-    const wchar_t* command;
-    const wchar_t* flags;
-    const wchar_t* emits;
-};
-
 struct BgeTitleScreenState {
     bool visible = false;
     std::wstring text = L"ASTEROIDS";
@@ -234,6 +281,12 @@ struct BgeTitleScreenState {
     bool showLegend = true;
     bool showCredit = true;
     bool blinkPrompt = true;
+};
+
+enum class BgeActiveGameModule : int {
+    None = 0,
+    Asteroid = 1,
+    Inti = 2,
 };
 
 struct BgeCounterState {
@@ -255,6 +308,85 @@ struct BgeScoreboardState {
     std::wstring color = L"vector-white";
     std::wstring iconRow;
     float scale = 2.0f;
+};
+
+struct BgeSpriteSheetState {
+    std::wstring id;
+    std::wstring imagePath;
+    int columns = 1;
+    int rows = 1;
+    int frameWidth = 128;
+    int frameHeight = 128;
+    int totalFrames = 1;
+    bool preserveAlpha = true;
+    bool premultipliedAlpha = false;
+    bool transparentBackground = true;
+    float alphaCutoff = 0.0f;
+};
+
+struct BgeSpriteSheetCatalogEntry {
+    std::wstring sheetId;
+    std::wstring groupName;
+    std::wstring comboName;
+    int version = 1;
+    std::wstring perspective = L"side";
+};
+
+struct BgeAnimationSequenceState {
+    std::wstring id;
+    std::wstring sheetId;
+    std::vector<int> frames;
+    float fps = 8.0f;
+    bool loop = false;
+};
+
+struct BgeAnimationModeBinding {
+    std::wstring modeId;
+    std::wstring sequenceId;
+};
+
+struct BgeAnimationProfileState {
+    std::wstring id;
+    std::wstring defaultSequenceId;
+    std::wstring activeModeId;
+    std::vector<BgeAnimationModeBinding> modeBindings;
+};
+
+struct BgeTierSequenceBinding {
+    int tier = 0;
+    std::wstring sequenceId;
+};
+
+struct BgeActorAnimationBindingState {
+    std::wstring actorId;
+    std::wstring profileId;
+    std::wstring activeModeId;
+    std::wstring tierCounter;
+    std::vector<BgeTierSequenceBinding> tierMap;
+    std::wstring currentSequenceId;
+    int currentTier = 0;
+    bool previewPaused = false;
+    int frameCursor = 0;
+    float frameAccumulatorSeconds = 0.0f;
+    int currentFrameIndex = 0;
+    int groupsTotal = 1;
+    int groupIndex = 0;
+    int groupLocalIndex = 0;
+    int globalFrameIndex = 0;
+    bool redlineEnabled = false;
+    std::wstring redlineShow;
+    std::wstring redlineColor = L"red";
+    std::vector<std::wstring> replayTrace;
+};
+
+struct BgeSpriteSheetAnimatorState {
+    bool active = false;
+    std::vector<BgeSpriteSheetState> sheets;
+    std::vector<BgeAnimationSequenceState> sequences;
+    std::vector<BgeAnimationProfileState> profiles;
+    std::vector<BgeActorAnimationBindingState> actorBindings;
+    std::vector<BgeSpriteSheetCatalogEntry> catalogEntries;
+    uint64_t replayTraceStep = 0;
 };
 
 struct BgeProjectileDefinition {
@@ -342,17 +474,6 @@ const std::array<BgeControllerArtifactSpec, BGE_CONTROLLER_ARTIFACT_COUNT> kCont
     { L"Audio", L"Sound", L"bge.sound", L"sound slots and playback", false },
 }};
 
-const std::array<BgePluginDescriptor, 8> kBgePluginRegistry = {{
-    { L"bge.2d.arcade", L"capability", L"2D arcade viewport, counters, overlays, replay, and executable export command grammar", L"game define | viewport fit-host | counter define | export enable | export executable | inspect commands", L"--design-size --wrap-x --wrap-y --background --formats --target --name --include", L"bge.event.game.defined bge.event.scene.configured bge.event.replay.surface.enabled bge.event.export.requested" },
-    { L"bge.piece.vector-ship", L"piece", L"Reusable vector player ship with input, firing, respawn, and hyperspace signature", L"player-ship create", L"--id --shape --lives --input-profile --fire --hyperspace --respawn --invulnerable", L"bge.event.entity.spawned bge.event.input.bound bge.event.player.respawned" },
-    { L"bge.piece.breakable-rock-field", L"piece", L"Reusable breakable rock field with split, scoring, wave, and avoid-zone signature", L"rock-field create", L"--sizes --count --split --score --speed-range --wave-counter --avoid", L"bge.event.entity.spawned bge.event.rule.defined bge.event.counter.changed" },
-    { L"bge.piece.projectile", L"piece", L"Reusable projectile with owner, speed, lifetime, wrap, and collision tag signature", L"projectile create", L"--id --owner --shape --speed --ttl --wrap --collision-tag", L"bge.event.entity.grammar.extended bge.event.entity.lifecycle.changed" },
-    { L"bge.piece.ufo", L"piece", L"Reusable UFO enemy with score, weapon, arrival, aim, and edge-spawn signature", L"ufo create", L"--id --score --weapon --arrival --aim --edge-spawn", L"bge.event.entity.spawned bge.event.rule.fired bge.event.counter.changed" },
-    { L"bge.piece.scoreboard", L"piece", L"Reusable vector scoreboard and HUD line bound to counters", L"scoreboard create", L"--counters --anchor --format --font --color --icon-row --scale", L"bge.event.overlay.defined bge.event.counter.observed" },
-    { L"bge.piece.title-screen", L"piece", L"Reusable vector-arcade title screen with score legend, credit line, blinking prompt, and start command binding", L"title-screen create", L"--text --subtitle --start --next --font --center --legend --credit --blink", L"bge.event.screen.defined bge.event.command.bound bge.event.overlay.defined" },
-    { L"bge.piece.audio", L"piece", L"Engine-neutral audio piece with synthesized-tone WAV playback via winmm; any domain (game, business-rules, DICOM alert) can consume it", L"sound define | sound play", L"--id --kind --freq --duration --volume", L"bge.event.sound.defined bge.event.sound.played" },
-}};
-
 const std::array<const wchar_t*, 8> kBgeAsteroidsPluginSet = {{
     L"bge.2d.arcade",
     L"bge.piece.vector-ship",
@@ -361,6 +482,14 @@ const std::array<const wchar_t*, 8> kBgeAsteroidsPluginSet = {{
     L"bge.piece.ufo",
     L"bge.piece.scoreboard",
     L"bge.piece.title-screen",
+    L"bge.piece.audio",
+}};
+
+const std::array<const wchar_t*, 5> kBgeIntiChasquiPluginSet = {{
+    L"bge.2d.arcade",
+    L"bge.piece.title-screen",
+    L"bge.piece.scoreboard",
+    L"bge.piece.sprite-sheet-animator",
     L"bge.piece.audio",
 }};
 
@@ -386,7 +515,14 @@ SharedMemoryData* g_sharedData = nullptr;
 DWORD64 g_lastHeartbeatTick = 0;
 std::unique_ptr<DirectX11BouncingBallRenderer> g_directX11Renderer;
 std::unique_ptr<DirectX12BouncingBallRenderer> g_directX12Renderer;
-std::atomic<BgeRendererApi> g_rendererApi = BgeRendererApi::DirectX11;
+// Module-emitted 2D scene geometry (paths, trail dots, etc.), guarded by
+// its own mutex because modules push it while holding ballConfigMutex.
+std::vector<BgeColorVertex> g_sceneGeometry;
+std::mutex g_sceneGeometryMutex;
+std::atomic<BgeRendererApi> g_rendererApi = BgeRendererApi::DirectX12;
+bool BgeUsesDx12() { return g_rendererApi.load()==BgeRendererApi::DirectX12; }
+bool g_fuzzDemoRequested = false;
+bge::fuzz::Revision<BGE_OBJECT_SLOT_COUNT> g_fuzzRevision;
 bool g_ballAdded = false;
 bool g_ballAnimationRunning = false;
 bool g_rendererStateDirty = false;
@@ -394,6 +530,17 @@ bool g_rendererSwitchRequested = false;
 bool g_rendererResizeRequested = false;
 bool g_backgroundImageDirty = false;
 bool g_draggingVectorTip = false;
+// Engine-neutral bound on the interactive vector drag (the "pull the arrow"
+// gesture). A game module may cap how hard (magnitude) and how wide (an angle
+// cone around a center heading) the selected object's velocity may be pulled.
+// Defaults are unlimited so controller authoring is unchanged. Lock-free
+// atomics so a module can set them from inside its own object-mutex scope
+// without risking a deadlock against ballConfigMutex. No domain semantics: a
+// plain bounded-vector control.
+std::atomic<float> g_vectorDragMaxMagnitude{0.0f};      // <= 0 => no magnitude cap
+std::atomic<float> g_vectorDragAngleCenter{0.0f};       // radians, screen space
+std::atomic<float> g_vectorDragAngleHalfWidth{0.0f};    // <= 0 => no angle cap
+std::atomic<bool> g_vectorDragConeActive{false};
 float g_ballVelocityX = 180.0f;
 float g_ballVelocityY = 135.0f;
 float g_ballColorR = 0.96f;
@@ -415,8 +562,10 @@ int g_mainPlayerSlot = -1;
 std::vector<BgeDeleteHistoryEntry> g_deleteHistory;
 bool g_titleScreenActive = false;
 BgeTitleScreenState g_titleScreenState;
+BgeActiveGameModule g_activeGameModule = BgeActiveGameModule::None;
 bool g_scoreboardActive = false;
 BgeScoreboardState g_scoreboardState;
+BgeSpriteSheetAnimatorState g_spriteSheetAnimatorState;
 std::vector<BgeCounterState> g_bgeCounters;
 bool g_breakableRockFieldActive = false;
 BgeBreakableRockFieldState g_breakableRockFieldState;
@@ -450,6 +599,7 @@ HWND g_asteroidHudButton = nullptr;
 HWND g_asteroidCommandsButton = nullptr;
 HWND g_loadBackgroundButton = nullptr;
 HWND g_openMappingButton = nullptr;
+HWND g_openSpriteManagerButton = nullptr;
 HWND g_editModeStatus = nullptr;
 HWND g_velocityXEdit = nullptr;
 HWND g_velocityYEdit = nullptr;
@@ -483,6 +633,25 @@ HWND g_asteroidAEdit = nullptr;
 HWND g_asteroidApplyRgbaButton = nullptr;
 HWND g_asteroidApplyShapeButton = nullptr;
 HWND g_asteroidStatus = nullptr;
+HWND g_selectedGameCombo = nullptr;
+HWND g_spriteManagerWindow = nullptr;
+HWND g_spriteManagerStatus = nullptr;
+HWND g_spriteManagerList = nullptr;
+HWND g_spriteIdEdit = nullptr;
+HWND g_spriteImageEdit = nullptr;
+HWND g_spriteColumnsEdit = nullptr;
+HWND g_spriteRowsEdit = nullptr;
+HWND g_spriteFrameWEdit = nullptr;
+HWND g_spriteFrameHEdit = nullptr;
+HWND g_spriteGroupEdit = nullptr;
+HWND g_spriteComboEdit = nullptr;
+HWND g_spriteVersionEdit = nullptr;
+HWND g_spritePerspectiveEdit = nullptr;
+HWND g_spriteCreateButton = nullptr;
+HWND g_spriteRegisterButton = nullptr;
+HWND g_spriteImportPluginButton = nullptr;
+HWND g_spriteRefreshButton = nullptr;
+HWND g_spriteTemplateButton = nullptr;
 std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerTargetButtons{};
 std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerStatusLabels{};
 std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerLaunchButtons{};
@@ -500,6 +669,40 @@ std::vector<std::wstring> g_controllerHistory;
 std::vector<std::wstring> g_controllerHistoryDetails;
 std::vector<std::wstring> g_workerCommandHistory;
 std::vector<std::wstring> g_importedBgePlugins;
+bool g_authorSessionActive = false;
+std::wstring g_authorSessionName;
+std::wstring g_authorActiveGroup = L"objects";
+int g_authorToolCandidate = 0;
+std::vector<std::wstring> g_authorReceiptLog;
+
+enum class BgeAuthorPlacementMode {
+    None,
+    CommandTemplate,
+    EndpointLink,
+};
+
+struct BgeAuthorPlacementState {
+    BgeAuthorPlacementMode mode = BgeAuthorPlacementMode::None;
+    std::wstring toolId;
+    std::wstring namePrefix;
+    std::wstring commandTemplate;
+    std::wstring pendingEndpoint;
+    unsigned int nextOrdinal = 1;
+};
+
+BgeAuthorPlacementState g_authorPlacement;
+
+// Slice B1 - visible clickable author buttons. Engine-neutral: a button is a
+// name + bound command + group; domains supply meaning via recipes/manifests.
+struct BgeAuthorButtonBinding {
+    std::wstring name;
+    std::wstring command;
+    std::wstring group;
+    HWND control = nullptr;
+};
+std::vector<BgeAuthorButtonBinding> g_authorButtons;
+bool g_authorButtonsVisible = true;
+std::wstring g_authorArchetype;
 BgeEditMode g_editMode = BgeEditMode::Translate;
 int g_editRateIndex = BGE_EDIT_RATE_DEFAULT_INDEX;
 
@@ -516,6 +719,7 @@ LRESULT CALLBACK    WndProc(HWND, UINT, WPARAM, LPARAM);
 LRESULT CALLBACK    HistoryWndProc(HWND, UINT, WPARAM, LPARAM);
 LRESULT CALLBACK    MappingWndProc(HWND, UINT, WPARAM, LPARAM);
 LRESULT CALLBACK    AsteroidAlphaWndProc(HWND, UINT, WPARAM, LPARAM);
+LRESULT CALLBACK    SpriteManagerWndProc(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK    About(HWND, UINT, WPARAM, LPARAM);
 void GameLoop();               // Game loop function
 void LoadConfig();             // Pass A: read bge.toml from the exe directory
@@ -562,10 +766,11 @@ bool CommitMarkedObjectDeletes(std::wstring& statusText);
 bool UndoLastDeleteAction(std::wstring& statusText);
 bool HandleEditorShortcutKey(HWND sourceWindow, WPARAM key);
 void InitializeSelectedRenderer(HWND hWnd);
+
 void ShutdownActiveRenderer();
 void ResizeActiveRenderer();
 void TickActiveRenderer(double deltaMilliseconds);
-void RenderActiveRenderer();
+void RenderActiveRenderer(const BgeMeshPreview* preview);
 void ApplyBallStateToRenderer();
 void LogRendererMessage(const std::string& message);
 void LogRuntimeSceneState();
@@ -573,13 +778,28 @@ void LoadBackgroundOnActiveRenderer(const std::wstring& path);
 void ProcessPendingRendererCommands();
 void ShowAsteroidAlphaWindow();
 void RefreshAsteroidAlphaWindow();
+void ShowSpriteSheetManagerWindow();
+bool RegisterSpriteSheetManagerWindowClass();
+void CreateSpriteSheetManagerWindowControls(HWND hWnd);
+void LayoutSpriteSheetManagerWindow(HWND hWnd);
+void RefreshSpriteSheetManagerWindow();
+void ApplySpriteSheetFromManagerControls();
+void RegisterSpriteSheetCatalogFromManagerControls();
+void GenerateSpriteTemplateFromManagerControls();
+bool WriteStickFigureTemplateBmp(const std::wstring& path, int frameWidth, int frameHeight, int columns, int rows, const std::wstring& perspective);
 BgeGameViewport CurrentGameViewport();
 BgeGameRuntime CreateGameRuntime();
+void SetGameSceneGeometry(const std::vector<BgeColorVertex>& vertices);
+void ActivateExclusiveGameModule(BgeActiveGameModule module, bool preserveTitleScreen);
+BgeActiveGameModule CurrentActiveGameModule();
 bool ExecuteAsteroidGameModuleCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool ExecuteIntiGameModuleCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
 bool StartAsteroidGameMode(std::wstring& statusText);
+bool StartIntiGameMode(std::wstring& statusText);
 bool HandleAsteroidGameKeyDown(WPARAM key);
+bool HandleIntiGameKeyDown(WPARAM key);
 bool TickAsteroidGameMode(double deltaMilliseconds);
-void AddBgePluginRegistryAttributesToOpNode(const std::shared_ptr<OpNode>& root);
+bool TickIntiGameMode(double deltaMilliseconds);
 bool BgePluginAlreadyImported(const std::wstring& pluginId);
 bool ExecuteBgePluginCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
 bool ExecuteBgeInspectCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
@@ -591,6 +811,20 @@ bool ExecuteBgeProjectileCommand(const std::vector<std::wstring>& tokens, std::w
 bool ExecuteBgeUfoCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
 bool ExecuteBgeVectorShipCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
 bool ExecuteBgeSoundCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool ExecuteBgeSpriteSheetCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool ExecuteBgeAnimationSequenceCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool ExecuteBgeAnimationProfileCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool ExecuteBgeActorAnimationCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool ExecuteBgeAuthorCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
+bool TryParseIntPairArg(const std::wstring& text, int& first, int& second);
+BgeSpriteSheetState* FindSpriteSheetMutable(const std::wstring& id);
+BgeAnimationSequenceState* FindAnimationSequenceMutable(const std::wstring& id);
+BgeAnimationProfileState* FindAnimationProfileMutable(const std::wstring& id);
+BgeActorAnimationBindingState* FindActorAnimationBindingMutable(const std::wstring& actorId);
+std::wstring ResolveAnimationProfileSequence(const BgeAnimationProfileState& profile, const std::wstring& modeId);
+void AppendSpriteReplayDeterminismTraceLocked(BgeActorAnimationBindingState& binding, const std::wstring& eventKind);
+std::wstring SpriteReplayDeterminismProofSummaryLocked(const BgeActorAnimationBindingState& binding);
+std::wstring BuildSpriteReplayDeterminismProofText();
 bool HandleBgeVectorShipKeyDown(WPARAM key);
 bool HandleBgeVectorShipKeyUp(WPARAM key);
 void ClearBgeVectorShipInputState();
@@ -602,6 +836,7 @@ bool HandleBgeTrialDigitKeyDown(WPARAM key);
 bool TickBgeProjectiles(double deltaMilliseconds);
 bool TickBgeUfo(double deltaMilliseconds);
 bool TickBgeVectorShip(double deltaMilliseconds);
+bool TickBgeSpriteSheetAnimator(double deltaMilliseconds);
 bool VectorShipPlayerAliveLocked();
 void ResolveBgeShipRockCollisionsLocked();
 void RespawnVectorShipLocked();
@@ -626,11 +861,17 @@ void SelectGhostGroupFromControls();
 void ToggleGhostGroupFromControls();
 void SetMainPlayerFromControls();
 void ExecuteAsteroidCommandFromControls(const wchar_t* commandText);
+void ExecuteSelectedGameFromControls();
 void SelectSoundSlotFromControls(int slotIndex);
 void AdvanceSoundSlotLoop();
 std::vector<std::wstring> TokenizeCommandText(const std::wstring& commandText);
+std::wstring JoinCommandTokens(const std::vector<std::wstring>& tokens, size_t firstIndex);
 void ExecuteCommandBarInput();
 bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusText);
+HWND CreateControl(HWND parent, const wchar_t* className, const wchar_t* text, DWORD style, int controlId, int x, int y, int width, int height);
+void RefreshAuthorButtonStrip();
+void ExecuteAuthorButtonClick(int buttonIndex);
+void ClearAuthorButtons();
 bool ExecuteControllerCommandText(const std::wstring& commandText, std::wstring& statusText);
 bool ExecuteBgeExportCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText);
 bool QueueConstructionArtifactCommandsFromFile(const std::wstring& path, std::wstring& statusText);
@@ -665,12 +906,84 @@ std::wstring HideCommandDetail(const std::wstring& role);
 std::wstring RoleShortName(const std::wstring& role);
 int ArtifactIndexForRole(const std::wstring& role);
 LRESULT CALLBACK CommandEditProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
+void InitializeDearImGuiAdapter(HWND hWnd)
+{
+    if (!g_dearImGuiAdapter) {
+        g_dearImGuiAdapter = std::make_unique<BgeDearImGuiAdapter>();
+        if (!g_dearImGuiAdapter->Initialize(hWnd, g_studioRequested)) {
+            g_dearImGuiAdapter.reset();
+            return;
+        }
+        g_uiWindowManager->SetTheme(g_uiThemeManager);
+        g_dearImGuiAdapter->SetWindowManager(g_uiWindowManager);
+        g_dearImGuiAdapter->SetCommandCallback([](const std::wstring& actionId, const std::wstring& command) {
+            std::wstring statusText;
+            const bool ok = ExecuteCommandText(command, statusText);
+            LogRendererMessage("[BgeCommandUi] bge.event.command-ui.action id=" + Narrow(actionId)
+                + " command=" + Narrow(command) + (ok ? " result=ok" : " result=failed"));
+            SetCommandStatus(statusText);
+            return BgeUiActionResult{ok ? BgeUiActionState::Succeeded : BgeUiActionState::Failed, Narrow(statusText)};
+        });
+        g_dearImGuiAdapter->SetDiagnosticCallback([](const std::wstring& message) {
+            LogRendererMessage("[BgeCommandUi] " + Narrow(message));
+        });
+    }
+}
+
+void ShutdownDearImGuiAdapter()
+{
+    if (g_dearImGuiAdapter) {
+        g_dearImGuiAdapter->Shutdown();
+        g_dearImGuiAdapter.reset();
+    }
+}
+
+void AttachDearImGuiToActiveRenderer()
+{
+    if (!g_dearImGuiAdapter) {
+        return;
+    }
+    if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
+        if (g_directX12Renderer) {
+            g_directX12Renderer->SetDearImGuiAdapter(g_dearImGuiAdapter.get());
+        }
+    }
+    else if (g_directX11Renderer) {
+        g_directX11Renderer->SetDearImGuiAdapter(g_dearImGuiAdapter.get());
+    }
+}
+
+bool HandleDearImGuiMessage(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (!g_dearImGuiAdapter) {
+        return false;
+    }
+    if (message == WM_CAPTURECHANGED) {
+        return false;
+    }
+    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP || message == WM_MOUSEMOVE) {
+        LogRendererMessage("[BgeCommandUi] Mouse msg=" + std::to_string(message) + " x=" + std::to_string(LOWORD(lParam)) + " y=" + std::to_string(HIWORD(lParam)));
+    }
+    const bool wasVisible = g_dearImGuiAdapter->IsVisible();
+    const bool captured = g_dearImGuiAdapter->HandleWin32Message(hWnd, message, wParam, lParam);
+    if (wasVisible && !g_dearImGuiAdapter->IsVisible()) {
+        ClearBgeVectorShipInputState();
+        SetCommandStatus(L"Dear ImGui command UI spike hidden");
+        LogRendererMessage("[BgeCommandUi] bge.event.command-ui.spike hidden reason=escape");
+    }
+    return captured;
+}
+
 bool HandleWorkerCommandCopyData(COPYDATASTRUCT* copyData);
 bool HandleControllerTelemetryCopyData(COPYDATASTRUCT* copyData);
+BgeGameModule* ResolveActiveAuthorGameModule();
+bool TryHandleAuthorPlacementClick(int x, int y);
 bool TryStartVectorDrag(int x, int y);
 bool TrySelectObjectAtPoint(int x, int y);
 void UpdateVectorDrag(int x, int y);
 void EndVectorDrag();
+void SetVectorDragLimit(float maxMagnitude, float angleCenterRadians, float angleHalfWidthRadians);
+void ClampVectorDragLocked(float& velocityX, float& velocityY);
 int ObjectSlotIndexFromNumberKey(WPARAM key);
 bool SelectObjectSlotFromKeyboard(int slotIndex);
 bool FocusObjectGroupsFromKeyboard();
@@ -682,17 +995,185 @@ bool StepAnimationOneTick(std::wstring& statusText);
 bool HandleRendererKeyDown(WPARAM key);
 bool HandleRendererKeyUp(WPARAM key);
 void CycleEditMode(int direction);
+
+struct BgeResolutionPreset {
+    int width;
+    int height;
+};
+
+constexpr std::array<BgeResolutionPreset, 8> BGE_RENDER_RESOLUTION_PRESETS = {{
+    { 640, 480 },
+    { 800, 600 },
+    { 1024, 768 },
+    { 1280, 720 },
+    { 1600, 900 },
+    { 1920, 1080 },
+    { 2560, 1440 },
+    { 3840, 2160 },
+}};
+
+constexpr int BGE_MIN_RENDER_WIDTH = 320;
+constexpr int BGE_MIN_RENDER_HEIGHT = 240;
+constexpr int BGE_MAX_RENDER_WIDTH = 7680;
+constexpr int BGE_MAX_RENDER_HEIGHT = 4320;
+
+std::wstring CurrentGameClientResolutionText()
+{
+    RECT client{};
+    if (!g_hWnd || !GetClientRect(g_hWnd, &client)) {
+        return L"unavailable";
+    }
+    return std::to_wstring(client.right - client.left) + L"x" + std::to_wstring(client.bottom - client.top);
+}
+
+bool IsSupportedGameClientResolution(int width, int height)
+{
+    return width >= BGE_MIN_RENDER_WIDTH && height >= BGE_MIN_RENDER_HEIGHT
+        && width <= BGE_MAX_RENDER_WIDTH && height <= BGE_MAX_RENDER_HEIGHT;
+}
+
+std::filesystem::path BgeUserSettingsPath()
+{
+    wchar_t* overridePath = nullptr;
+    size_t len = 0;
+    if (_wdupenv_s(&overridePath, &len, L"BGE_SETTINGS_PATH") == 0 && overridePath) {
+        if (*overridePath) {
+            std::filesystem::path p(overridePath);
+            free(overridePath);
+            return p;
+        }
+        free(overridePath);
+    }
+    wchar_t* localAppData = nullptr;
+    if (_wdupenv_s(&localAppData, &len, L"LOCALAPPDATA") == 0 && localAppData) {
+        if (*localAppData) {
+            std::filesystem::path p = std::filesystem::path(localAppData) / L"BasicGameEngine" / L"settings.ini";
+            free(localAppData);
+            return p;
+        }
+        free(localAppData);
+    }
+    return std::filesystem::path(L"settings.ini");
+}
+
+void SaveRememberedGameClientResolution(int width, int height)
+{
+    std::filesystem::path path = BgeUserSettingsPath();
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::wstring widthStr = std::to_wstring(width);
+    std::wstring heightStr = std::to_wstring(height);
+    WritePrivateProfileStringW(L"RenderResolution", L"resolution_width", widthStr.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"RenderResolution", L"resolution_height", heightStr.c_str(), path.c_str());
+    LogRendererMessage("[BgeSettings] bge.event.renderer.resolution.remembered " + std::to_string(width) + " " + std::to_string(height));
+}
+
+bool LoadRememberedGameClientResolution(int& width, int& height)
+{
+    std::filesystem::path path = BgeUserSettingsPath();
+    if (!std::filesystem::exists(path)) {
+        return false;
+    }
+    int w = GetPrivateProfileIntW(L"RenderResolution", L"resolution_width", 0, path.c_str());
+    int h = GetPrivateProfileIntW(L"RenderResolution", L"resolution_height", 0, path.c_str());
+    if (IsSupportedGameClientResolution(w, h)) {
+        width = w;
+        height = h;
+        LogRendererMessage("[BgeSettings] bge.event.renderer.resolution.restored " + std::to_string(width) + " " + std::to_string(height));
+        return true;
+    }
+    return false;
+}
+
+bool SetGameClientResolution(int width, int height, std::wstring& statusText)
+{
+    if (!IsSupportedGameClientResolution(width, height)) {
+        statusText = L"Unsupported resolution: " + std::to_wstring(width) + L"x" + std::to_wstring(height);
+        return false;
+    }
+    if (!g_hWnd) {
+        statusText = L"Window unavailable";
+        return false;
+    }
+
+    RECT windowRect{};
+    RECT clientRect{};
+    GetWindowRect(g_hWnd, &windowRect);
+    GetClientRect(g_hWnd, &clientRect);
+
+    DWORD style = static_cast<DWORD>(GetWindowLongPtrW(g_hWnd, GWL_STYLE));
+    DWORD exStyle = static_cast<DWORD>(GetWindowLongPtrW(g_hWnd, GWL_EXSTYLE));
+    BOOL hasMenu = GetMenu(g_hWnd) != nullptr;
+
+    RECT targetRect = { 0, 0, width, height };
+    AdjustWindowRectEx(&targetRect, style, hasMenu, exStyle);
+
+    int newWindowWidth = targetRect.right - targetRect.left;
+    int newWindowHeight = targetRect.bottom - targetRect.top;
+
+    SetWindowPos(g_hWnd, nullptr, windowRect.left, windowRect.top, newWindowWidth, newWindowHeight,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        g_rendererResizeRequested = true;
+    }
+
+    SaveRememberedGameClientResolution(width, height);
+    LogRendererMessage("[BgeRender] bge.event.renderer.resolution.changed " + std::to_string(width) + " " + std::to_string(height));
+    statusText = L"Render resolution set to " + std::to_wstring(width) + L"x" + std::to_wstring(height);
+    return true;
+}
+
+bool StepGameClientResolution(int direction, std::wstring& statusText)
+{
+    RECT client{};
+    if (!g_hWnd || !GetClientRect(g_hWnd, &client)) {
+        statusText = L"Window unavailable";
+        return false;
+    }
+    int currentWidth = client.right - client.left;
+    int currentHeight = client.bottom - client.top;
+    long long currentArea = static_cast<long long>(currentWidth) * currentHeight;
+
+    if (direction > 0) {
+        for (const auto& preset : BGE_RENDER_RESOLUTION_PRESETS) {
+            if (static_cast<long long>(preset.width) * preset.height > currentArea) {
+                return SetGameClientResolution(preset.width, preset.height, statusText);
+            }
+        }
+        statusText = L"Render resolution already at the highest preset: " + CurrentGameClientResolutionText();
+        return true;
+    }
+
+    for (auto preset = BGE_RENDER_RESOLUTION_PRESETS.rbegin(); preset != BGE_RENDER_RESOLUTION_PRESETS.rend(); ++preset) {
+        if (static_cast<long long>(preset->width) * preset->height < currentArea) {
+            return SetGameClientResolution(preset->width, preset->height, statusText);
+        }
+    }
+    statusText = L"Render resolution already at the lowest preset: " + CurrentGameClientResolutionText();
+    return true;
+}
+
 bool SetEditModeFromText(const std::wstring& modeText);
 std::wstring EditModeName(BgeEditMode mode);
+bool SetGameClientResolution(int width, int height, std::wstring& statusText);
+bool StepGameClientResolution(int direction, std::wstring& statusText);
+std::wstring CurrentGameClientResolutionText();
+bool LoadRememberedGameClientResolution(int& width, int& height);
+void SaveRememberedGameClientResolution(int width, int height);
 float CurrentEditRateMultiplier();
 std::wstring EditRateLabel();
 void AdjustEditRate(int direction);
 bool SetEditRateFromText(const std::wstring& rateText);
 std::wstring TrimText(const std::wstring& value);
+std::wstring SanitizeFileToken(const std::wstring& value);
 std::string Narrow(const std::wstring& value);
 std::wstring WidenUtf8(const std::string& value);
 std::wstring QuoteArg(const std::wstring& value);
 std::wstring CommandFileArg(const std::wstring& value);
+std::wstring SafeExportFileStem(std::wstring value);
+bool WriteUtf8TextFile(const std::filesystem::path& path, const std::wstring& text, std::wstring& errorText);
 bool LoadConstructionArtifactCommands(const std::wstring& path, std::vector<std::wstring>& commands, std::wstring& errorText);
 bool ExtractLineConstructionCommands(const std::wstring& text, std::vector<std::wstring>& commands);
 bool ExtractJsonConstructionCommands(const std::wstring& text, std::vector<std::wstring>& commands, std::wstring& errorText);
@@ -719,7 +1200,6 @@ void LoadAsteroidGameFromController();
 void ProcessControllerUiAutomation();
 void AddControllerMenu(HWND hWnd);
 void UpdateRoleWindowTitle(HWND hWnd);
-void BootstrapRoleOpNode();
 void LaunchWorkerRole(const std::wstring& role);
 void LaunchBasicGameStack();
 bool EnsureCoordMutex();
@@ -737,13 +1217,37 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     InitializeObjectSlots();
     LoadConfig();  // Pass A: read bge.toml (toggles diagnostics; defaults preserved if absent)
     ParseRuntimeArgs();
+    if (g_studioRequested || g_materialHost) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (g_materialHost) {
+        HANDLE parent = OpenProcess(SYNCHRONIZE,FALSE,g_materialHost);
+        if (!parent) return 2;
+        BgeMaterialExchange channel;
+        BgeMaterialPanel tool;
+        if (!channel.Open(g_sessionCliName,false) || !tool.Create(nullptr,channel)) {
+            CloseHandle(parent);
+            return 3;
+        }
+        ShowWindow(tool.window,SW_SHOW);
+        MSG msg{};
+        while (GetMessageW(&msg,nullptr,0,0) > 0) {
+            if (WaitForSingleObject(parent,0) != WAIT_TIMEOUT) {
+                DestroyWindow(tool.window);
+                break;
+            }
+            if (!IsDialogMessageW(tool.window,&msg)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        CloseHandle(parent);
+        return 0;
+    }
     InitializeObjectGroups();
 
     // Try to create a new instance mutex
     std::wstring mutexName = windowMutexMgr.CreateInstanceMutex();
     if (mutexName.empty()) {
-        // Mutex already exists, another instance is running
-        MessageBox(NULL, L"Another instance is already running.", L"Basic Game Engine", MB_OK | MB_ICONWARNING);
+        MessageBox(NULL, L"Could not create the instance mutex.", L"Basic Game Engine", MB_OK | MB_ICONWARNING);
         return 0;
     }
 
@@ -794,7 +1298,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     CreateBallControls(g_hWnd);
     SyncBallControls();
     BootstrapRoleOpNode();
+    Studio::Initialize();
     InitializeSelectedRenderer(g_hWnd);
+    if (g_fuzzDemoRequested) {
+        std::wstring status;
+        ExecuteCommandText(L"fuzzball demo", status);
+        LogRendererMessage("[bge.physics.fuzzball] " + Narrow(status));
+        SyncBallControls();
+    }
     ProcessPlayerRuntimeAutomation();
     LogRuntimeSceneState();
 
@@ -821,6 +1332,25 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (g_studioVisible && msg.message == WM_KEYDOWN && msg.hwnd != g_hWnd && !IsEditControl(msg.hwnd) &&
+            (msg.wParam == VK_SPACE || msg.wParam == VK_RETURN) && GetAncestor(msg.hwnd,GA_ROOT) == g_hWnd) {
+            if (!(msg.lParam & (1LL << 30))) SendMessageW(msg.hwnd,BM_CLICK,0,0);
+            continue;
+        }
+        if (g_studioRequested && GetAncestor(msg.hwnd, GA_ROOT) == g_hWnd) {
+            if ((msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.wParam == VK_F10) {
+                if (!(msg.lParam & (1LL << 30))) Studio::Show(!g_studioVisible);
+                continue;
+            }
+            if (g_studioVisible && msg.hwnd == g_hWnd && Studio::Key(msg)) continue;
+            if (g_studioVisible && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+                std::wstring status;
+                ExecuteCommandText(L"opnode studio cancel",status);
+                Studio::Hint(status);
+                SetCommandStatus(status);
+                continue;
+            }
+        }
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && HandleEscapeKey(msg.hwnd)) {
             continue;
         }
@@ -851,7 +1381,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         gameThread.join(); // Wait for the game thread to finish
     }
 
+    if (!g_currentWav.empty()) {
+        PlaySoundW(nullptr, nullptr, 0);
+        g_currentWav.clear();
+    }
     ShutdownActiveRenderer();
+    // Renderers retain the adapter pointer until they have shut down.
+    ShutdownDearImGuiAdapter();
 
     UnregisterCurrentProcess();
     windowMutexMgr.ReleaseInstanceMutex(mutexName); // Release the unique mutex
@@ -988,6 +1524,7 @@ void RefreshObjectGroupGlobalsLocked()
     g_activeObjectGroupIndex = (std::max)(0, (std::min)(g_activeObjectGroupIndex, static_cast<int>(g_objectGroups.size()) - 1));
     BgeObjectGroupState& activeGroup = g_objectGroups[static_cast<size_t>(g_activeObjectGroupIndex)];
     activeGroup.selectedObjectSlot = (std::max)(0, (std::min)(activeGroup.selectedObjectSlot, BGE_OBJECT_SLOT_COUNT - 1));
+    for (unsigned i=0; i<g_objectSlots.size(); ++i) g_fuzzRevision.replace(i);
     g_objectSlots = activeGroup.slots;
     g_selectedObjectSlot = activeGroup.selectedObjectSlot;
     g_objectSelectionActive = activeGroup.objectSelectionActive;
@@ -997,6 +1534,7 @@ void RefreshObjectGroupGlobalsLocked()
 
 void PersistActiveObjectGroupLocked()
 {
+    ++g_fuzzRevision.scene;
     if (g_objectGroups.empty() || g_activeObjectGroupIndex < 0 || g_activeObjectGroupIndex >= static_cast<int>(g_objectGroups.size())) {
         return;
     }
@@ -1226,6 +1764,7 @@ bool CommitMarkedObjectDeletes(std::wstring& statusText)
         for (const auto& snapshot : entry.objectSnapshots) {
             BgeObjectSlotState& slot = g_objectSlots[snapshot.slotIndex];
             slot.deleteMarked = false;
+            g_fuzzRevision.replace(snapshot.slotIndex);
             slot.isDeleted = true;
             slot.visible = false;
             ++deletedCount;
@@ -1357,6 +1896,7 @@ int ResolveObjectAddTargetLocked(int requestedSlotIndex)
 void AddObjectSlotStateLocked(int requestedSlotIndex)
 {
     int targetSlot = ResolveObjectAddTargetLocked(requestedSlotIndex);
+    g_fuzzRevision.replace(targetSlot);
     g_selectedObjectSlot = targetSlot;
     g_objectSlots[targetSlot].visible = true;
     g_objectSlots[targetSlot].deleteMarked = false;
@@ -1460,6 +2000,93 @@ void SetGameHudStatus(const std::wstring& hudText)
     }
 }
 
+void SetGameTitleScreen(const std::wstring& text, const std::wstring& subtitle, const std::wstring& legend, const std::wstring& credit, bool blinkPrompt)
+{
+    BgeTitleScreenState titleScreen;
+    titleScreen.visible = true;
+    titleScreen.text = text;
+    titleScreen.subtitle = subtitle;
+    titleScreen.legend = legend;
+    titleScreen.credit = credit;
+    titleScreen.showLegend = !legend.empty();
+    titleScreen.showCredit = !credit.empty();
+    titleScreen.blinkPrompt = blinkPrompt;
+    titleScreen.centered = true;
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        g_titleScreenState = titleScreen;
+        g_titleScreenActive = true;
+        g_rendererStateDirty = true;
+    }
+    InvalidateGameRenderer();
+}
+
+void ClearGameTitleScreen()
+{
+    bool dirty = false;
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        dirty = g_titleScreenActive || g_titleScreenState.visible;
+        g_titleScreenActive = false;
+        g_titleScreenState.visible = false;
+        g_rendererStateDirty = true;
+    }
+    if (dirty) {
+        InvalidateGameRenderer();
+    }
+}
+
+void ActivateExclusiveGameModule(BgeActiveGameModule module, bool preserveTitleScreen)
+{
+    bool moduleChanged = false;
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        moduleChanged = g_activeGameModule != module;
+        g_activeGameModule = module;
+        if (module != BgeActiveGameModule::None) {
+            g_vectorShipInputState = BgeVectorShipInputState{};
+            g_vectorShipActive = false;
+            g_ufoActive = false;
+            g_breakableRockFieldActive = false;
+            g_scoreboardActive = false;
+            if (!preserveTitleScreen) {
+                g_titleScreenActive = false;
+                g_titleScreenState.visible = false;
+            }
+        }
+        g_rendererStateDirty = true;
+    }
+    if (moduleChanged) {
+        // Exclusive means exclusive: the outgoing module's scene geometry
+        // (e.g. the Inti corridor/dot map) must not linger as a frozen ghost
+        // under the incoming module. Slots self-heal (every module's start
+        // rebuilds all slots) but geometry has no other owner-switch hook.
+        SetGameSceneGeometry(std::vector<BgeColorVertex>{});
+    }
+    InvalidateGameRenderer();
+}
+
+BgeActiveGameModule CurrentActiveGameModule()
+{
+    std::lock_guard<std::mutex> lock(ballConfigMutex);
+    return g_activeGameModule;
+}
+
+void SetGameSceneGeometry(const std::vector<BgeColorVertex>& vertices)
+{
+    std::lock_guard<std::mutex> lock(g_sceneGeometryMutex);
+    g_sceneGeometry = vertices;
+}
+
+void SetGameBackgroundImage(const std::wstring& path)
+{
+    std::lock_guard<std::mutex> lock(ballConfigMutex);
+    g_backgroundImagePath = path;
+    g_backgroundImageDirty = true;
+    g_rendererStateDirty = true;
+}
+
 BgeGameRuntime CreateGameRuntime()
 {
     BgeGameRuntime runtime;
@@ -1481,20 +2108,144 @@ BgeGameRuntime CreateGameRuntime()
     runtime.invalidateRenderer = InvalidateGameRenderer;
     runtime.setStatus = SetCommandStatus;
     runtime.setHud = SetGameHudStatus;
+    runtime.setTitleScreen = SetGameTitleScreen;
+    runtime.clearTitleScreen = ClearGameTitleScreen;
     runtime.log = LogRendererMessage;
+    runtime.setSceneGeometry = SetGameSceneGeometry;
+    runtime.setBackgroundImage = SetGameBackgroundImage;
+    runtime.setVectorDragLimit = SetVectorDragLimit;
     return runtime;
 }
 
 bool ExecuteAsteroidGameModuleCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
 {
+    // Activate BEFORE the command runs (mirror of the Inti path): the
+    // exclusive-switch ghost clear must precede the module building its
+    // scene, and the outgoing module must stop ticking before slots are
+    // rebuilt. Restore the previous module if the command fails.
+    BgeActiveGameModule previousModule = CurrentActiveGameModule();
+    ActivateExclusiveGameModule(BgeActiveGameModule::Asteroid, false);
     BgeGameRuntime runtime = CreateGameRuntime();
-    return BgeAsteroidGameModule().OnCommand(runtime, tokens, statusText);
+    bool ok = BgeAsteroidGameModule().OnCommand(runtime, tokens, statusText);
+    if (!ok) {
+        ActivateExclusiveGameModule(previousModule, true);
+    }
+    return ok;
+}
+
+// Inti ships as a separate game plugin DLL (IntiGame.dll): BGE hosts it
+// through the BgeGameModule seam but contains no Inti game code. The loader
+// is absent-safe: if the DLL is missing or the ABI handshake fails, inti
+// commands report the reason instead of crashing the engine.
+static BgeGameModule* g_intiGameModule = nullptr;
+static bool g_intiGameModuleLoadAttempted = false;
+static std::wstring g_intiGameModuleLoadError;
+
+BgeGameModule* TryGetIntiGameModule()
+{
+    if (g_intiGameModuleLoadAttempted) {
+        return g_intiGameModule;
+    }
+    g_intiGameModuleLoadAttempted = true;
+
+    wchar_t modulePath[MAX_PATH] = L"";
+    if (GetModuleFileNameW(nullptr, modulePath, MAX_PATH) == 0) {
+        g_intiGameModuleLoadError = L"IntiGame.dll not loaded (exe path unavailable)";
+        return nullptr;
+    }
+    std::wstring dllPath = modulePath;
+    size_t lastSlash = dllPath.find_last_of(L"\\/");
+    if (lastSlash != std::wstring::npos) {
+        dllPath.erase(lastSlash + 1);
+    } else {
+        dllPath.clear();
+    }
+    dllPath += L"IntiGame.dll";
+
+    HMODULE pluginDll = LoadLibraryW(dllPath.c_str());
+    if (pluginDll == nullptr) {
+        g_intiGameModuleLoadError = L"IntiGame.dll not found next to the engine";
+        LogRendererMessage("[GameModule] IntiGame.dll not found; inti commands unavailable");
+        return nullptr;
+    }
+
+    auto abiVersionFn = reinterpret_cast<BgeGameModuleAbiVersionFn>(GetProcAddress(pluginDll, "BgeGameModuleAbiVersion"));
+    auto createFn = reinterpret_cast<BgeCreateGameModuleFn>(GetProcAddress(pluginDll, "CreateBgeGameModule"));
+    if (abiVersionFn == nullptr || createFn == nullptr) {
+        g_intiGameModuleLoadError = L"IntiGame.dll missing plugin entry points";
+        LogRendererMessage("[GameModule] IntiGame.dll missing BgeGameModuleAbiVersion/CreateBgeGameModule exports");
+        FreeLibrary(pluginDll);
+        return nullptr;
+    }
+
+    unsigned int pluginAbi = abiVersionFn();
+    if (pluginAbi != BGE_GAME_MODULE_ABI_VERSION) {
+        g_intiGameModuleLoadError = L"IntiGame.dll ABI version mismatch";
+        LogRendererMessage("[GameModule] IntiGame.dll ABI mismatch: plugin=" + std::to_string(pluginAbi)
+            + " engine=" + std::to_string(BGE_GAME_MODULE_ABI_VERSION));
+        FreeLibrary(pluginDll);
+        return nullptr;
+    }
+
+    g_intiGameModule = createFn();
+    if (g_intiGameModule == nullptr) {
+        g_intiGameModuleLoadError = L"IntiGame.dll returned no module";
+        LogRendererMessage("[GameModule] IntiGame.dll CreateBgeGameModule returned null");
+        FreeLibrary(pluginDll);
+        return nullptr;
+    }
+
+    LogRendererMessage("[GameModule] hosted game plugin loaded: IntiGame.dll (abi="
+        + std::to_string(pluginAbi) + ")");
+    return g_intiGameModule;
+}
+
+bool ExecuteIntiGameModuleCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
+{
+    BgeGameModule* intiModule = TryGetIntiGameModule();
+    if (intiModule == nullptr) {
+        statusText = L"inti unavailable - " + g_intiGameModuleLoadError;
+        return false;
+    }
+    // Activate BEFORE the command runs so the exclusive-switch ghost clear
+    // (previous module's scene geometry) happens before Inti builds its own
+    // scene; activating after would wipe the freshly built map. Restore the
+    // previous module if the command fails so a typo can't hijack the mode.
+    BgeActiveGameModule previousModule = CurrentActiveGameModule();
+    ActivateExclusiveGameModule(BgeActiveGameModule::Inti, true);
+    BgeGameRuntime runtime = CreateGameRuntime();
+    bool ok = intiModule->OnCommand(runtime, tokens, statusText);
+    if (!ok) {
+        ActivateExclusiveGameModule(previousModule, true);
+    }
+    return ok;
 }
 
 bool StartAsteroidGameMode(std::wstring& statusText)
 {
+    ActivateExclusiveGameModule(BgeActiveGameModule::Asteroid, false);
     BgeGameRuntime runtime = CreateGameRuntime();
-    return BgeAsteroidGameModule().OnStart(runtime, statusText);
+    bool ok = BgeAsteroidGameModule().OnStart(runtime, statusText);
+    if (!ok) {
+        ActivateExclusiveGameModule(BgeActiveGameModule::None, true);
+    }
+    return ok;
+}
+
+bool StartIntiGameMode(std::wstring& statusText)
+{
+    BgeGameModule* intiModule = TryGetIntiGameModule();
+    if (intiModule == nullptr) {
+        statusText = L"inti unavailable - " + g_intiGameModuleLoadError;
+        return false;
+    }
+    ActivateExclusiveGameModule(BgeActiveGameModule::Inti, false);
+    BgeGameRuntime runtime = CreateGameRuntime();
+    bool ok = intiModule->OnStart(runtime, statusText);
+    if (!ok) {
+        ActivateExclusiveGameModule(BgeActiveGameModule::None, true);
+    }
+    return ok;
 }
 
 bool HandleAsteroidGameKeyDown(WPARAM key)
@@ -1503,10 +2254,30 @@ bool HandleAsteroidGameKeyDown(WPARAM key)
     return BgeAsteroidGameModule().OnKeyDown(runtime, static_cast<unsigned int>(key));
 }
 
+bool HandleIntiGameKeyDown(WPARAM key)
+{
+    BgeGameModule* intiModule = TryGetIntiGameModule();
+    if (intiModule == nullptr) {
+        return false;
+    }
+    BgeGameRuntime runtime = CreateGameRuntime();
+    return intiModule->OnKeyDown(runtime, static_cast<unsigned int>(key));
+}
+
 bool TickAsteroidGameMode(double deltaMilliseconds)
 {
     BgeGameRuntime runtime = CreateGameRuntime();
     return BgeAsteroidGameModule().OnTick(runtime, deltaMilliseconds);
+}
+
+bool TickIntiGameMode(double deltaMilliseconds)
+{
+    BgeGameModule* intiModule = TryGetIntiGameModule();
+    if (intiModule == nullptr) {
+        return false;
+    }
+    BgeGameRuntime runtime = CreateGameRuntime();
+    return intiModule->OnTick(runtime, deltaMilliseconds);
 }
 
 bool TryGetCommandOptionValue(const std::vector<std::wstring>& tokens, const std::wstring& optionName, std::wstring& value)
@@ -1745,6 +2516,169 @@ std::vector<std::wstring> SplitBgeListText(std::wstring text)
         }
     }
     return values;
+}
+
+bool TryParseIntPairArg(const std::wstring& text, int& first, int& second)
+{
+    size_t separator = text.find(L'x');
+    if (separator == std::wstring::npos) {
+        separator = text.find(L'X');
+    }
+    if (separator == std::wstring::npos) {
+        separator = text.find(L',');
+    }
+    if (separator == std::wstring::npos) {
+        return false;
+    }
+
+    std::wstring left = TrimText(text.substr(0, separator));
+    std::wstring right = TrimText(text.substr(separator + 1));
+    if (!TryParseIntArg(left, first) || !TryParseIntArg(right, second)) {
+        return false;
+    }
+
+    return first > 0 && second > 0;
+}
+
+BgeSpriteSheetState* FindSpriteSheetMutable(const std::wstring& id)
+{
+    std::wstring requested = LowerArg(id);
+    for (auto& sheet : g_spriteSheetAnimatorState.sheets) {
+        if (LowerArg(sheet.id) == requested) {
+            return &sheet;
+        }
+    }
+    return nullptr;
+}
+
+BgeAnimationSequenceState* FindAnimationSequenceMutable(const std::wstring& id)
+{
+    std::wstring requested = LowerArg(id);
+    for (auto& sequence : g_spriteSheetAnimatorState.sequences) {
+        if (LowerArg(sequence.id) == requested) {
+            return &sequence;
+        }
+    }
+    return nullptr;
+}
+
+BgeAnimationProfileState* FindAnimationProfileMutable(const std::wstring& id)
+{
+    std::wstring requested = LowerArg(id);
+    for (auto& profile : g_spriteSheetAnimatorState.profiles) {
+        if (LowerArg(profile.id) == requested) {
+            return &profile;
+        }
+    }
+    return nullptr;
+}
+
+BgeActorAnimationBindingState* FindActorAnimationBindingMutable(const std::wstring& actorId)
+{
+    std::wstring requested = LowerArg(actorId);
+    for (auto& binding : g_spriteSheetAnimatorState.actorBindings) {
+        if (LowerArg(binding.actorId) == requested) {
+            return &binding;
+        }
+    }
+    return nullptr;
+}
+
+std::wstring ResolveAnimationProfileSequence(const BgeAnimationProfileState& profile, const std::wstring& modeId)
+{
+    std::wstring candidate = NormalizeTitleScreenText(modeId);
+    while (!candidate.empty()) {
+        for (const auto& binding : profile.modeBindings) {
+            if (LowerArg(binding.modeId) == LowerArg(candidate)) {
+                return binding.sequenceId;
+            }
+        }
+        size_t separator = candidate.rfind(L'.');
+        if (separator == std::wstring::npos) {
+            break;
+        }
+        candidate = candidate.substr(0, separator);
+    }
+    return profile.defaultSequenceId;
+}
+
+void AppendSpriteReplayDeterminismTraceLocked(BgeActorAnimationBindingState& binding, const std::wstring& eventKind)
+{
+    ++g_spriteSheetAnimatorState.replayTraceStep;
+    std::wstring entry = L"step=" + std::to_wstring(g_spriteSheetAnimatorState.replayTraceStep)
+        + L" actor=" + binding.actorId
+        + L" event=" + eventKind
+        + L" tier=" + std::to_wstring(binding.currentTier)
+        + L" sequence=" + (binding.currentSequenceId.empty() ? L"(none)" : binding.currentSequenceId)
+        + L" frame=" + std::to_wstring(binding.currentFrameIndex)
+        + L" group=" + std::to_wstring(binding.groupIndex) + L"/" + std::to_wstring(binding.groupsTotal)
+        + L" global=" + std::to_wstring(binding.globalFrameIndex);
+    binding.replayTrace.push_back(entry);
+    constexpr size_t kReplayTraceLimit = 64;
+    if (binding.replayTrace.size() > kReplayTraceLimit) {
+        binding.replayTrace.erase(binding.replayTrace.begin());
+    }
+}
+
+std::wstring SpriteReplayDeterminismProofSummaryLocked(const BgeActorAnimationBindingState& binding)
+{
+    std::wstring summary = L"sprite replay determinism proof: trace=" + std::to_wstring(binding.replayTrace.size());
+    if (!binding.replayTrace.empty()) {
+        summary += L" last={" + binding.replayTrace.back() + L"}";
+    }
+    else {
+        summary += L" last={(none)}";
+    }
+    return summary;
+}
+
+uint64_t SpriteReplayDigest(const std::wstring& text)
+{
+    uint64_t digest = 1469598103934665603ull;
+    for (wchar_t ch : text) {
+        digest ^= static_cast<uint64_t>(ch);
+        digest *= 1099511628211ull;
+    }
+    return digest;
+}
+
+std::wstring BuildSpriteReplayDeterminismProofText()
+{
+    std::vector<BgeActorAnimationBindingState> bindings;
+    uint64_t replayStep = 0;
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        bindings = g_spriteSheetAnimatorState.actorBindings;
+        replayStep = g_spriteSheetAnimatorState.replayTraceStep;
+    }
+
+    std::sort(bindings.begin(), bindings.end(), [](const BgeActorAnimationBindingState& left, const BgeActorAnimationBindingState& right) {
+        return LowerArg(left.actorId) < LowerArg(right.actorId);
+    });
+
+    std::wstring text = L"sprite replay determinism proof\r\n";
+    text += L"policy=same recipe should yield same sequence-selection/page-change trace\r\n";
+    text += L"replay-step=" + std::to_wstring(replayStep) + L"\r\n";
+    text += L"actor-count=" + std::to_wstring(bindings.size()) + L"\r\n";
+
+    for (size_t index = 0; index < bindings.size(); ++index) {
+        const auto& binding = bindings[index];
+        text += L"actor." + std::to_wstring(index + 1) + L".id=" + binding.actorId + L"\r\n";
+        text += L"actor." + std::to_wstring(index + 1) + L".sequence=" + (binding.currentSequenceId.empty() ? L"(none)" : binding.currentSequenceId) + L"\r\n";
+        text += L"actor." + std::to_wstring(index + 1) + L".trace-count=" + std::to_wstring(binding.replayTrace.size()) + L"\r\n";
+        if (binding.replayTrace.empty()) {
+            text += L"actor." + std::to_wstring(index + 1) + L".trace.0=(none)\r\n";
+        }
+        else {
+            for (size_t traceIndex = 0; traceIndex < binding.replayTrace.size(); ++traceIndex) {
+                text += L"actor." + std::to_wstring(index + 1) + L".trace." + std::to_wstring(traceIndex + 1) + L"=" + binding.replayTrace[traceIndex] + L"\r\n";
+            }
+        }
+    }
+
+    uint64_t digest = SpriteReplayDigest(text);
+    text += L"trace-digest=" + std::to_wstring(digest) + L"\r\n";
+    return text;
 }
 
 BgeCounterState* FindBgeCounterMutable(const std::wstring& name)
@@ -3160,10 +4094,13 @@ bool ExecuteBgeSoundCommand(const std::vector<std::wstring>& tokens, std::wstrin
             }
             wavCopy = def->wav;
         }
-        // PlaySoundW with SND_MEMORY|SND_ASYNC reads from the buffer
-        // immediately; safe to let wavCopy fall out of scope after the
-        // call. Use SND_NOSTOP=0 so consecutive plays interrupt prior.
-        PlaySoundW(reinterpret_cast<LPCWSTR>(wavCopy.data()), nullptr, SND_MEMORY | SND_ASYNC);
+        // WinMM borrows the bytes until playback finishes or is stopped.
+        std::lock_guard<std::mutex> playback(g_playbackMutex);
+        if (!PlaySoundW(reinterpret_cast<LPCWSTR>(wavCopy.data()), nullptr, SND_MEMORY | SND_ASYNC)) {
+            statusText = L"Sound playback failed: " + id;
+            return false;
+        }
+        g_currentWav.swap(wavCopy);
         statusText = L"Sound played: " + id;
         return true;
     }
@@ -3215,6 +4152,868 @@ bool ExecuteBgeSoundCommand(const std::vector<std::wstring>& tokens, std::wstrin
     }
 
     statusText = L"Sound defined: " + def.id;
+    return true;
+}
+
+bool ExecuteBgeSpriteSheetCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        statusText = L"sprite-sheet commands run in bge.game-loop";
+        return false;
+    }
+
+    std::wstring subcommand = tokens.size() >= 2 ? LowerArg(tokens[1]) : L"status";
+    if (subcommand == L"window" || subcommand == L"manager") {
+        ShowSpriteSheetManagerWindow();
+        statusText = L"Sprite Manager window open";
+        return true;
+    }
+    if (subcommand == L"template") {
+        std::wstring value;
+        std::wstring templateName = L"stick-figure";
+        std::wstring sheetId = L"stick_template";
+        std::wstring perspective = L"side";
+        int columns = 8;
+        int rows = 1;
+        int frameW = 128;
+        int frameH = 128;
+
+        if (TryGetCommandOptionValue(tokens, L"--name", value)) {
+            templateName = LowerArg(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--id", value)) {
+            sheetId = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--perspective", value)) {
+            perspective = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--columns", value)) {
+            TryParseIntArg(value, columns);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--rows", value)) {
+            TryParseIntArg(value, rows);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--frame-size", value)) {
+            TryParseIntPairArg(value, frameW, frameH);
+        }
+
+        if (templateName != L"stick-figure" && templateName != L"stick" && templateName != L"runner-stick") {
+            statusText = L"sprite-sheet template: only stick-figure is supported currently";
+            return false;
+        }
+        if (sheetId.empty()) {
+            sheetId = L"stick_template";
+        }
+        if (perspective.empty()) {
+            perspective = L"side";
+        }
+
+        std::filesystem::path outputDir = std::filesystem::current_path() / "exports" / "sprites" / "templates";
+        std::error_code ec;
+        std::filesystem::create_directories(outputDir, ec);
+        std::wstring fileSheetId = SanitizeFileToken(sheetId);
+        std::wstring filePerspective = SanitizeFileToken(perspective);
+        std::filesystem::path outputPath = outputDir / (Narrow(fileSheetId) + "." + Narrow(filePerspective) + ".stick-template.bmp");
+        if (!WriteStickFigureTemplateBmp(outputPath.wstring(), frameW, frameH, columns, rows, perspective)) {
+            statusText = L"sprite-sheet template: failed to write template image";
+            return false;
+        }
+
+        statusText = L"Sprite template ready: " + outputPath.wstring() + L" (draw over image, then use sprite-sheet create --image <path>)";
+        return true;
+    }
+    if (subcommand == L"catalog") {
+        std::wstring action = tokens.size() >= 3 ? LowerArg(tokens[2]) : L"list";
+        if (action == L"list" || action == L"status") {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            statusText = L"Sprite catalog entries: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.catalogEntries.size()));
+            return true;
+        }
+        if (action != L"add" && action != L"set" && action != L"register") {
+            statusText = L"Use: sprite-sheet catalog add --sheet <id> --group <name> --combo <name> --version <n>";
+            return false;
+        }
+
+        std::wstring sheetId;
+        std::wstring groupName = L"default";
+        std::wstring comboName = L"base";
+        std::wstring perspective = L"side";
+        std::wstring value;
+        int version = 1;
+        if (TryGetCommandOptionValue(tokens, L"--sheet", value) || TryGetCommandOptionValue(tokens, L"--id", value)) {
+            sheetId = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--group", value)) {
+            groupName = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--combo", value) || TryGetCommandOptionValue(tokens, L"--combination", value)) {
+            comboName = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--version", value)) {
+            TryParseIntArg(value, version);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--perspective", value)) {
+            perspective = NormalizeTitleScreenText(value);
+        }
+        version = (std::max)(1, version);
+        if (sheetId.empty()) {
+            statusText = L"sprite-sheet catalog add: --sheet required";
+            return false;
+        }
+        if (groupName.empty()) groupName = L"default";
+        if (comboName.empty()) comboName = L"base";
+        if (perspective.empty()) perspective = L"side";
+
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            BgeSpriteSheetCatalogEntry* existing = nullptr;
+            for (auto& entry : g_spriteSheetAnimatorState.catalogEntries) {
+                if (entry.sheetId == sheetId) {
+                    existing = &entry;
+                    break;
+                }
+            }
+            if (existing) {
+                existing->groupName = groupName;
+                existing->comboName = comboName;
+                existing->version = version;
+                existing->perspective = perspective;
+            }
+            else {
+                BgeSpriteSheetCatalogEntry entry;
+                entry.sheetId = sheetId;
+                entry.groupName = groupName;
+                entry.comboName = comboName;
+                entry.version = version;
+                entry.perspective = perspective;
+                g_spriteSheetAnimatorState.catalogEntries.push_back(entry);
+            }
+        }
+        RefreshSpriteSheetManagerWindow();
+        statusText = L"Sprite catalog saved: " + sheetId + L" -> " + groupName + L"/" + comboName + L" v" + std::to_wstring(version) + L" | " + perspective;
+        return true;
+    }
+    if (subcommand == L"status" || subcommand == L"list") {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        std::wstring sheetId;
+        if (TryGetCommandOptionValue(tokens, L"--id", sheetId)) {
+            sheetId = NormalizeTitleScreenText(sheetId);
+        }
+        if (!sheetId.empty()) {
+            BgeSpriteSheetState* sheet = FindSpriteSheetMutable(sheetId);
+            if (!sheet) {
+                statusText = L"Sprite sheet not found: " + sheetId;
+                return false;
+            }
+            statusText = L"Sprite sheet status: id=" + sheet->id
+                + L" frames=" + std::to_wstring(sheet->totalFrames)
+                + L" alpha.preserve=" + std::wstring(sheet->preserveAlpha ? L"on" : L"off")
+                + L" alpha.premultiplied=" + std::wstring(sheet->premultipliedAlpha ? L"on" : L"off")
+                + L" bg.transparent=" + std::wstring(sheet->transparentBackground ? L"on" : L"off")
+                + L" alpha.cutoff=" + std::to_wstring(sheet->alphaCutoff);
+            return true;
+        }
+        statusText = L"Sprite sheets defined: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.sheets.size()))
+            + L" | catalog entries: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.catalogEntries.size()));
+        return true;
+    }
+
+    if (subcommand == L"rename") {
+        std::wstring sheetId;
+        std::wstring renamedId;
+        if (TryGetCommandOptionValue(tokens, L"--id", sheetId)) {
+            sheetId = NormalizeTitleScreenText(sheetId);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--to", renamedId)) {
+            renamedId = NormalizeTitleScreenText(renamedId);
+        }
+        if (sheetId.empty() || renamedId.empty()) {
+            statusText = L"Use: sprite-sheet rename --id <old-id> --to <new-id>";
+            return false;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            BgeSpriteSheetState* sheet = FindSpriteSheetMutable(sheetId);
+            if (!sheet) {
+                statusText = L"Sprite sheet not found: " + sheetId;
+                return false;
+            }
+            if (LowerArg(sheetId) != LowerArg(renamedId) && FindSpriteSheetMutable(renamedId)) {
+                statusText = L"Sprite sheet id already exists: " + renamedId;
+                return false;
+            }
+            sheet->id = renamedId;
+            for (auto& sequence : g_spriteSheetAnimatorState.sequences) {
+                if (LowerArg(sequence.sheetId) == LowerArg(sheetId)) {
+                    sequence.sheetId = renamedId;
+                }
+            }
+            for (auto& catalogEntry : g_spriteSheetAnimatorState.catalogEntries) {
+                if (LowerArg(catalogEntry.sheetId) == LowerArg(sheetId)) {
+                    catalogEntry.sheetId = renamedId;
+                }
+            }
+            g_rendererStateDirty = true;
+        }
+        RefreshSpriteSheetManagerWindow();
+        statusText = L"Sprite sheet renamed: " + sheetId + L" -> " + renamedId;
+        return true;
+    }
+
+    if (subcommand != L"create" && subcommand != L"define") {
+        statusText = L"Use: sprite-sheet create --id chasqui_base --image <png> --columns 8 --rows 1 --frame-size 128x128 --alpha-source straight|premultiplied --alpha-cutoff 0.0 --transparent-background";
+        return false;
+    }
+    if (!BgePluginAlreadyImported(L"bge.piece.sprite-sheet-animator")) {
+        statusText = L"Import sprite animator first: plugin import bge.piece.sprite-sheet-animator";
+        return false;
+    }
+
+    BgeSpriteSheetState sheet;
+    std::wstring value;
+    if (TryGetCommandOptionValue(tokens, L"--id", value)) {
+        sheet.id = NormalizeTitleScreenText(value);
+    }
+    if (sheet.id.empty()) {
+        statusText = L"sprite-sheet create: --id required";
+        return false;
+    }
+    if (TryGetCommandOptionValue(tokens, L"--image", value)) {
+        sheet.imagePath = value;
+    }
+    if (TryGetCommandOptionValue(tokens, L"--columns", value)) {
+        int parsed = 0;
+        if (TryParseIntArg(value, parsed) && parsed > 0) {
+            sheet.columns = parsed;
+        }
+    }
+    if (TryGetCommandOptionValue(tokens, L"--rows", value)) {
+        int parsed = 0;
+        if (TryParseIntArg(value, parsed) && parsed > 0) {
+            sheet.rows = parsed;
+        }
+    }
+    if (TryGetCommandOptionValue(tokens, L"--frame-size", value)) {
+        int frameW = 0;
+        int frameH = 0;
+        if (TryParseIntPairArg(value, frameW, frameH)) {
+            sheet.frameWidth = frameW;
+            sheet.frameHeight = frameH;
+        }
+    }
+    if (TryGetCommandOptionValue(tokens, L"--alpha-source", value)) {
+        std::wstring alphaSource = LowerArg(value);
+        if (alphaSource == L"premultiplied" || alphaSource == L"pre-multiplied") {
+            sheet.premultipliedAlpha = true;
+            sheet.preserveAlpha = true;
+        }
+        else if (alphaSource == L"straight" || alphaSource == L"rgba" || alphaSource == L"unassociated") {
+            sheet.premultipliedAlpha = false;
+            sheet.preserveAlpha = true;
+        }
+        else if (alphaSource == L"binary-mask" || alphaSource == L"mask") {
+            sheet.premultipliedAlpha = false;
+            sheet.preserveAlpha = true;
+            sheet.alphaCutoff = (std::max)(sheet.alphaCutoff, 0.5f);
+        }
+    }
+    if (TryGetCommandOptionValue(tokens, L"--alpha-cutoff", value)) {
+        float parsedCutoff = 0.0f;
+        if (TryParseFloatArg(value, parsedCutoff)) {
+            sheet.alphaCutoff = ClampFloat(parsedCutoff, 0.0f, 1.0f);
+        }
+    }
+    if (HasCommandFlag(tokens, L"--preserve-alpha")) {
+        sheet.preserveAlpha = true;
+    }
+    if (HasCommandFlag(tokens, L"--no-preserve-alpha")) {
+        sheet.preserveAlpha = false;
+    }
+    if (HasCommandFlag(tokens, L"--transparent-background")) {
+        sheet.transparentBackground = true;
+    }
+    if (HasCommandFlag(tokens, L"--opaque-background")) {
+        sheet.transparentBackground = false;
+    }
+    sheet.totalFrames = (std::max)(1, sheet.columns * sheet.rows);
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        BgeSpriteSheetState* existing = FindSpriteSheetMutable(sheet.id);
+        if (existing) {
+            *existing = sheet;
+        }
+        else {
+            g_spriteSheetAnimatorState.sheets.push_back(sheet);
+        }
+        g_spriteSheetAnimatorState.active = true;
+        g_rendererStateDirty = true;
+    }
+
+    statusText = L"Sprite sheet defined: " + sheet.id + L" frames=" + std::to_wstring(sheet.totalFrames)
+        + L" alpha.preserve=" + std::wstring(sheet.preserveAlpha ? L"on" : L"off")
+        + L" alpha.premultiplied=" + std::wstring(sheet.premultipliedAlpha ? L"on" : L"off")
+        + L" bg.transparent=" + std::wstring(sheet.transparentBackground ? L"on" : L"off")
+        + L" alpha.cutoff=" + std::to_wstring(sheet.alphaCutoff);
+    LogRendererMessage("[BgeSpriteAnimator] sheet-defined id=\"" + Narrow(sheet.id) + "\" frames=" + std::to_string(sheet.totalFrames));
+    SendWorkerTelemetry(
+        L"game-event",
+        L"bge.event.sprite.alpha.policy",
+        L"sheet=" + sheet.id
+            + L" preserve=" + std::wstring(sheet.preserveAlpha ? L"on" : L"off")
+            + L" premultiplied=" + std::wstring(sheet.premultipliedAlpha ? L"on" : L"off")
+            + L" transparent-bg=" + std::wstring(sheet.transparentBackground ? L"on" : L"off")
+            + L" cutoff=" + std::to_wstring(sheet.alphaCutoff)
+    );
+    RefreshSpriteSheetManagerWindow();
+    return true;
+}
+
+bool ExecuteBgeAnimationSequenceCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        statusText = L"animation-sequence commands run in bge.game-loop";
+        return false;
+    }
+
+    std::wstring subcommand = tokens.size() >= 2 ? LowerArg(tokens[1]) : L"status";
+    if (subcommand == L"status" || subcommand == L"list") {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        statusText = L"Animation sequences defined: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.sequences.size()));
+        return true;
+    }
+
+    if (subcommand == L"rename") {
+        std::wstring sequenceId;
+        std::wstring renamedId;
+        if (TryGetCommandOptionValue(tokens, L"--id", sequenceId)) {
+            sequenceId = NormalizeTitleScreenText(sequenceId);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--to", renamedId)) {
+            renamedId = NormalizeTitleScreenText(renamedId);
+        }
+        if (sequenceId.empty() || renamedId.empty()) {
+            statusText = L"Use: animation-sequence rename --id <old-id> --to <new-id>";
+            return false;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            BgeAnimationSequenceState* sequence = FindAnimationSequenceMutable(sequenceId);
+            if (!sequence) {
+                statusText = L"Animation sequence not found: " + sequenceId;
+                return false;
+            }
+            if (LowerArg(sequenceId) != LowerArg(renamedId) && FindAnimationSequenceMutable(renamedId)) {
+                statusText = L"Animation sequence id already exists: " + renamedId;
+                return false;
+            }
+            sequence->id = renamedId;
+            for (auto& profile : g_spriteSheetAnimatorState.profiles) {
+                if (LowerArg(profile.defaultSequenceId) == LowerArg(sequenceId)) {
+                    profile.defaultSequenceId = renamedId;
+                }
+                for (auto& modeBinding : profile.modeBindings) {
+                    if (LowerArg(modeBinding.sequenceId) == LowerArg(sequenceId)) {
+                        modeBinding.sequenceId = renamedId;
+                    }
+                }
+            }
+            for (auto& binding : g_spriteSheetAnimatorState.actorBindings) {
+                if (LowerArg(binding.currentSequenceId) == LowerArg(sequenceId)) {
+                    binding.currentSequenceId = renamedId;
+                }
+                for (auto& tierBinding : binding.tierMap) {
+                    if (LowerArg(tierBinding.sequenceId) == LowerArg(sequenceId)) {
+                        tierBinding.sequenceId = renamedId;
+                    }
+                }
+            }
+            g_rendererStateDirty = true;
+        }
+        statusText = L"Animation sequence renamed: " + sequenceId + L" -> " + renamedId;
+        return true;
+    }
+
+    if (subcommand != L"create" && subcommand != L"define") {
+        statusText = L"Use: animation-sequence create --id tier0 --sheet chasqui_base --frames 0|1|2|3 --fps 8 --loop";
+        return false;
+    }
+    if (!BgePluginAlreadyImported(L"bge.piece.sprite-sheet-animator")) {
+        statusText = L"Import sprite animator first: plugin import bge.piece.sprite-sheet-animator";
+        return false;
+    }
+
+    BgeAnimationSequenceState sequence;
+    std::wstring value;
+    if (TryGetCommandOptionValue(tokens, L"--id", value)) {
+        sequence.id = NormalizeTitleScreenText(value);
+    }
+    if (sequence.id.empty()) {
+        statusText = L"animation-sequence create: --id required";
+        return false;
+    }
+    if (TryGetCommandOptionValue(tokens, L"--sheet", value)) {
+        sequence.sheetId = NormalizeTitleScreenText(value);
+    }
+    if (sequence.sheetId.empty()) {
+        statusText = L"animation-sequence create: --sheet required";
+        return false;
+    }
+    if (TryGetCommandOptionValue(tokens, L"--frames", value)) {
+        std::vector<std::wstring> parts = SplitBgeListText(value);
+        for (const auto& part : parts) {
+            int frame = 0;
+            if (TryParseIntArg(part, frame) && frame >= 0) {
+                sequence.frames.push_back(frame);
+            }
+        }
+    }
+    if (sequence.frames.empty()) {
+        sequence.frames.push_back(0);
+    }
+    if (TryGetCommandOptionValue(tokens, L"--fps", value)) {
+        float parsedFps = 0.0f;
+        if (TryParseFloatArg(value, parsedFps) && parsedFps > 0.0f) {
+            sequence.fps = parsedFps;
+        }
+    }
+    sequence.loop = HasCommandFlag(tokens, L"--loop") || !HasCommandFlag(tokens, L"--no-loop");
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        if (!FindSpriteSheetMutable(sequence.sheetId)) {
+            statusText = L"animation-sequence create: unknown sheet id " + sequence.sheetId;
+            return false;
+        }
+        BgeAnimationSequenceState* existing = FindAnimationSequenceMutable(sequence.id);
+        if (existing) {
+            *existing = sequence;
+        }
+        else {
+            g_spriteSheetAnimatorState.sequences.push_back(sequence);
+        }
+        g_spriteSheetAnimatorState.active = true;
+        g_rendererStateDirty = true;
+    }
+
+    statusText = L"Animation sequence defined: " + sequence.id + L" frames=" + std::to_wstring(static_cast<int>(sequence.frames.size()));
+    LogRendererMessage("[BgeSpriteAnimator] sequence-defined id=\"" + Narrow(sequence.id) + "\" sheet=\"" + Narrow(sequence.sheetId) + "\"");
+    return true;
+}
+
+bool ExecuteBgeAnimationProfileCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        statusText = L"animation-profile commands run in bge.game-loop";
+        return false;
+    }
+    if (!BgePluginAlreadyImported(L"bge.piece.sprite-sheet-animator")) {
+        statusText = L"Import sprite animator first: plugin import bge.piece.sprite-sheet-animator";
+        return false;
+    }
+
+    std::wstring action = tokens.size() >= 2 ? LowerArg(tokens[1]) : L"status";
+    if (action == L"status" || action == L"list") {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        statusText = L"Animation profiles: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.profiles.size()));
+        return true;
+    }
+
+    std::wstring profileId;
+    std::wstring value;
+    if (TryGetCommandOptionValue(tokens, L"--id", value)) {
+        profileId = NormalizeTitleScreenText(value);
+    }
+    if (profileId.empty()) {
+        statusText = L"animation-profile: --id required";
+        return false;
+    }
+
+    if (action == L"create") {
+        std::wstring defaultSequenceId;
+        if (TryGetCommandOptionValue(tokens, L"--default", value)) {
+            defaultSequenceId = NormalizeTitleScreenText(value);
+        }
+        if (defaultSequenceId.empty()) {
+            statusText = L"animation-profile create: --default required";
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            if (!FindAnimationSequenceMutable(defaultSequenceId)) {
+                statusText = L"animation-profile create: unknown sequence " + defaultSequenceId;
+                return false;
+            }
+            BgeAnimationProfileState* profile = FindAnimationProfileMutable(profileId);
+            if (!profile) {
+                BgeAnimationProfileState created;
+                created.id = profileId;
+                g_spriteSheetAnimatorState.profiles.push_back(created);
+                profile = &g_spriteSheetAnimatorState.profiles.back();
+            }
+            profile->defaultSequenceId = defaultSequenceId;
+            if (profile->activeModeId.empty()) {
+                profile->activeModeId = L"default";
+            }
+            g_spriteSheetAnimatorState.active = true;
+            g_rendererStateDirty = true;
+        }
+        statusText = L"Animation profile defined: " + profileId + L" default=" + defaultSequenceId;
+        return true;
+    }
+
+    if (action == L"mode" && tokens.size() >= 3 && LowerArg(tokens[2]) == L"set") {
+        std::wstring modeId;
+        std::wstring sequenceId;
+        if (TryGetCommandOptionValue(tokens, L"--mode", value)) {
+            modeId = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--sequence", value)) {
+            sequenceId = NormalizeTitleScreenText(value);
+        }
+        if (modeId.empty() || sequenceId.empty()) {
+            statusText = L"Use: animation-profile mode set --id <profile> --mode <motion.terrain.mood> --sequence <sequence>";
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            BgeAnimationProfileState* profile = FindAnimationProfileMutable(profileId);
+            if (!profile) {
+                statusText = L"Animation profile not found: " + profileId;
+                return false;
+            }
+            if (!FindAnimationSequenceMutable(sequenceId)) {
+                statusText = L"animation-profile mode set: unknown sequence " + sequenceId;
+                return false;
+            }
+            BgeAnimationModeBinding* existing = nullptr;
+            for (auto& modeBinding : profile->modeBindings) {
+                if (LowerArg(modeBinding.modeId) == LowerArg(modeId)) {
+                    existing = &modeBinding;
+                    break;
+                }
+            }
+            if (existing) {
+                existing->sequenceId = sequenceId;
+            }
+            else {
+                profile->modeBindings.push_back({ modeId, sequenceId });
+            }
+            g_rendererStateDirty = true;
+        }
+        statusText = L"Animation profile mode set: " + profileId + L" " + modeId + L" -> " + sequenceId;
+        return true;
+    }
+
+    if (action == L"rename") {
+        std::wstring renamedId;
+        if (TryGetCommandOptionValue(tokens, L"--to", value)) {
+            renamedId = NormalizeTitleScreenText(value);
+        }
+        if (renamedId.empty()) {
+            statusText = L"Use: animation-profile rename --id <old-id> --to <new-id>";
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            BgeAnimationProfileState* profile = FindAnimationProfileMutable(profileId);
+            if (!profile) {
+                statusText = L"Animation profile not found: " + profileId;
+                return false;
+            }
+            if (LowerArg(profileId) != LowerArg(renamedId) && FindAnimationProfileMutable(renamedId)) {
+                statusText = L"Animation profile id already exists: " + renamedId;
+                return false;
+            }
+            profile->id = renamedId;
+            for (auto& binding : g_spriteSheetAnimatorState.actorBindings) {
+                if (LowerArg(binding.profileId) == LowerArg(profileId)) {
+                    binding.profileId = renamedId;
+                }
+            }
+            g_rendererStateDirty = true;
+        }
+        statusText = L"Animation profile renamed: " + profileId + L" -> " + renamedId;
+        SendWorkerTelemetry(L"game-event", L"bge.event.sprite.profile.renamed", statusText);
+        return true;
+    }
+
+    statusText = L"Use: animation-profile create|mode set|rename|status";
+    return false;
+}
+
+constexpr int BgeCellsPerPage = 10;
+
+// The cursor addresses a sequence position. Several positions may use the same sprite.
+static bool SyncClipPosition(BgeActorAnimationBindingState& actor, const BgeAnimationSequenceState& clip)
+{
+    const int last = static_cast<int>(clip.frames.size()) - 1;
+    if (last < 0) return false;
+    actor.frameCursor = std::clamp(actor.frameCursor, 0, last);
+    const int sprite = clip.frames[actor.frameCursor];
+    const int pages = last / BgeCellsPerPage + 1;
+    const bool changed = actor.currentFrameIndex != actor.frameCursor ||
+        actor.groupsTotal != pages || actor.globalFrameIndex != sprite;
+    actor.currentFrameIndex = actor.frameCursor;
+    actor.groupsTotal = pages;
+    actor.groupIndex = actor.frameCursor / BgeCellsPerPage;
+    actor.groupLocalIndex = actor.frameCursor % BgeCellsPerPage;
+    actor.globalFrameIndex = sprite;
+    return changed;
+}
+
+bool ExecuteBgeActorAnimationCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        statusText = L"actor animation commands run in bge.game-loop";
+        return false;
+    }
+
+    if (tokens.size() < 2 || LowerArg(tokens[1]) != L"animation") {
+        statusText = L"Use: actor animation bind --id courier --tier-counter tier --map 0:tier0|1:tier1";
+        return false;
+    }
+    if (!BgePluginAlreadyImported(L"bge.piece.sprite-sheet-animator")) {
+        statusText = L"Import sprite animator first: plugin import bge.piece.sprite-sheet-animator";
+        return false;
+    }
+
+    std::wstring action = tokens.size() >= 3 ? LowerArg(tokens[2]) : L"status";
+    if (action == L"status" || action == L"list") {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        std::wstring actorFilter;
+        if (TryGetCommandOptionValue(tokens, L"--id", actorFilter)) {
+            actorFilter = NormalizeTitleScreenText(actorFilter);
+        }
+        if (!actorFilter.empty()) {
+            BgeActorAnimationBindingState* binding = FindActorAnimationBindingMutable(actorFilter);
+            if (!binding) {
+                statusText = L"Actor animation binding not found: " + actorFilter;
+                return false;
+            }
+            statusText = L"Actor animation status: id=" + binding->actorId
+                + L" profile=" + (binding->profileId.empty() ? L"(none)" : binding->profileId)
+                + L" mode=" + (binding->activeModeId.empty() ? L"(default)" : binding->activeModeId)
+                + L" seq=" + (binding->currentSequenceId.empty() ? L"(none)" : binding->currentSequenceId)
+                + L" tier=" + std::to_wstring(binding->currentTier)
+                + L" frame=" + std::to_wstring(binding->currentFrameIndex)
+                + L" cursor=" + std::to_wstring(binding->frameCursor)
+                + L" group=" + std::to_wstring(binding->groupIndex) + L"/" + std::to_wstring(binding->groupsTotal)
+                + L" local=" + std::to_wstring(binding->groupLocalIndex)
+                + L" | " + SpriteReplayDeterminismProofSummaryLocked(*binding);
+            return true;
+        }
+        statusText = L"Actor animation bindings: " + std::to_wstring(static_cast<int>(g_spriteSheetAnimatorState.actorBindings.size()));
+        return true;
+    }
+
+    if (action == L"seek" || action == L"play" || action == L"pause") {
+        std::wstring actor, frame, expected;
+        int position = 0;
+        if (!TryGetCommandOptionValue(tokens, L"--id", actor) ||
+            (action == L"seek" && (!TryGetCommandOptionValue(tokens, L"--frame", frame) ||
+                !TryParseIntArg(frame, position) || position < 1))) {
+            statusText = L"Use actor animation seek --id courier --frame 1";
+            return false;
+        }
+        TryGetCommandOptionValue(tokens, L"--sequence", expected);
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            auto* binding = FindActorAnimationBindingMutable(NormalizeTitleScreenText(actor));
+            auto* sequence = binding ? FindAnimationSequenceMutable(binding->currentSequenceId) : nullptr;
+            if (!sequence || sequence->frames.empty() ||
+                (!expected.empty() && LowerArg(expected) != LowerArg(sequence->id))) {
+                statusText = L"Actor has no matching sequence";
+                return false;
+            }
+            if (action == L"seek") {
+                if (static_cast<size_t>(position) > sequence->frames.size()) {
+                    statusText = L"Frame outside this clip";
+                    return false;
+                }
+                binding->frameCursor = position - 1;
+                binding->frameAccumulatorSeconds = 0;
+            }
+            binding->previewPaused = action != L"play";
+            SyncClipPosition(*binding,*sequence);
+            g_rendererStateDirty = true;
+            statusText = binding->actorId + L" frame " + std::to_wstring(binding->frameCursor + 1)
+                + L"/" + std::to_wstring(sequence->frames.size()) + L" sprite " + std::to_wstring(binding->globalFrameIndex)
+                + (binding->previewPaused ? L" paused" : L" playing");
+        }
+        LogRendererMessage("[Timeline] " + Narrow(statusText));
+        return true;
+    }
+
+    if (action != L"bind" && action != L"redline" && action != L"auto") {
+        statusText = L"Use: actor animation bind|auto|redline --id courier";
+        return false;
+    }
+
+    std::wstring actorId;
+    std::wstring value;
+    if (TryGetCommandOptionValue(tokens, L"--id", value)) {
+        actorId = NormalizeTitleScreenText(value);
+    }
+    if (actorId.empty()) {
+        statusText = L"actor animation: --id required";
+        return false;
+    }
+
+    if (action == L"auto") {
+        std::wstring autoStatus;
+        {
+            std::lock_guard<std::mutex> lock(ballConfigMutex);
+            BgeActorAnimationBindingState* binding = FindActorAnimationBindingMutable(actorId);
+            if (!binding) {
+                BgeActorAnimationBindingState created;
+                created.actorId = actorId;
+                g_spriteSheetAnimatorState.actorBindings.push_back(created);
+                binding = &g_spriteSheetAnimatorState.actorBindings.back();
+            }
+
+            std::wstring profileId = binding->profileId;
+            if (TryGetCommandOptionValue(tokens, L"--profile", value)) {
+                profileId = NormalizeTitleScreenText(value);
+            }
+            BgeAnimationProfileState* profile = FindAnimationProfileMutable(profileId);
+            if (!profile) {
+                statusText = L"actor animation auto: profile required";
+                return false;
+            }
+
+            std::wstring modeId;
+            if (TryGetCommandOptionValue(tokens, L"--mode", value)) {
+                modeId = NormalizeTitleScreenText(value);
+            }
+            if (modeId.empty()) {
+                const std::wstring contextOptions[] = { L"--motion", L"--terrain", L"--mood", L"--capability" };
+                for (const auto& option : contextOptions) {
+                    if (TryGetCommandOptionValue(tokens, option, value)) {
+                        std::wstring part = NormalizeTitleScreenText(value);
+                        if (!part.empty()) {
+                            modeId += modeId.empty() ? part : L"." + part;
+                        }
+                    }
+                }
+            }
+            if (modeId.empty()) {
+                modeId = profile->activeModeId.empty() ? L"default" : profile->activeModeId;
+            }
+            std::wstring sequenceId = ResolveAnimationProfileSequence(*profile, modeId);
+            if (sequenceId.empty() || !FindAnimationSequenceMutable(sequenceId)) {
+                statusText = L"actor animation auto: profile has no usable sequence";
+                return false;
+            }
+            bool sequenceChanged = LowerArg(binding->currentSequenceId) != LowerArg(sequenceId);
+            binding->profileId = profile->id;
+            binding->activeModeId = modeId;
+            profile->activeModeId = modeId;
+            binding->currentSequenceId = sequenceId;
+            if (sequenceChanged) {
+                binding->frameCursor = 0;
+                binding->frameAccumulatorSeconds = 0.0f;
+                binding->currentFrameIndex = 0;
+                binding->groupIndex = 0;
+                binding->groupLocalIndex = 0;
+                binding->globalFrameIndex = 0;
+                AppendSpriteReplayDeterminismTraceLocked(*binding, L"profile.mode.selected");
+            }
+            g_spriteSheetAnimatorState.active = true;
+            g_rendererStateDirty = true;
+            autoStatus = L"Actor animation auto: " + actorId + L" profile=" + profile->id + L" mode=" + modeId + L" sequence=" + sequenceId;
+        }
+        statusText = autoStatus;
+        SendWorkerTelemetry(L"game-event", L"bge.event.sprite.profile.mode.changed", statusText);
+        SendWorkerTelemetry(L"game-event", L"bge.event.sprite.auto.selected", statusText);
+        return true;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        BgeActorAnimationBindingState* binding = FindActorAnimationBindingMutable(actorId);
+        if (!binding) {
+            BgeActorAnimationBindingState created;
+            created.actorId = actorId;
+            g_spriteSheetAnimatorState.actorBindings.push_back(created);
+            binding = &g_spriteSheetAnimatorState.actorBindings.back();
+        }
+
+        if (action == L"bind") {
+            if (TryGetCommandOptionValue(tokens, L"--profile", value)) {
+                std::wstring profileId = NormalizeTitleScreenText(value);
+                BgeAnimationProfileState* profile = FindAnimationProfileMutable(profileId);
+                if (!profile) {
+                    statusText = L"actor animation bind: unknown profile " + profileId;
+                    return false;
+                }
+                binding->profileId = profile->id;
+                binding->activeModeId = profile->activeModeId;
+                binding->currentSequenceId = ResolveAnimationProfileSequence(*profile, profile->activeModeId);
+            }
+            if (TryGetCommandOptionValue(tokens, L"--tier-counter", value)) {
+                binding->tierCounter = NormalizeTitleScreenText(value);
+            }
+            if (TryGetCommandOptionValue(tokens, L"--map", value)) {
+                std::vector<BgeTierSequenceBinding> parsedMap;
+                for (const auto& part : SplitBgeListText(value)) {
+                    size_t separator = part.find(L':');
+                    if (separator == std::wstring::npos) {
+                        continue;
+                    }
+                    int tier = 0;
+                    if (!TryParseIntArg(TrimText(part.substr(0, separator)), tier)) {
+                        continue;
+                    }
+                    std::wstring sequenceId = NormalizeTitleScreenText(part.substr(separator + 1));
+                    if (sequenceId.empty()) {
+                        continue;
+                    }
+                    if (!FindAnimationSequenceMutable(sequenceId)) {
+                        continue;
+                    }
+                    BgeTierSequenceBinding entry;
+                    entry.tier = tier;
+                    entry.sequenceId = sequenceId;
+                    parsedMap.push_back(entry);
+                }
+                if (!parsedMap.empty()) {
+                    binding->tierMap = parsedMap;
+                    binding->currentSequenceId = parsedMap.front().sequenceId;
+                    binding->frameCursor = 0;
+                    binding->frameAccumulatorSeconds = 0.0f;
+                    binding->currentFrameIndex = 0;
+                    binding->groupsTotal = 1;
+                    binding->groupIndex = 0;
+                    binding->groupLocalIndex = 0;
+                    binding->globalFrameIndex = 0;
+                    binding->replayTrace.clear();
+                    AppendSpriteReplayDeterminismTraceLocked(*binding, L"binding.updated");
+                }
+            }
+            g_spriteSheetAnimatorState.active = true;
+            g_rendererStateDirty = true;
+            statusText = L"Actor animation bound: " + actorId + L" map-size=" + std::to_wstring(static_cast<int>(binding->tierMap.size()));
+            LogRendererMessage("[BgeSpriteAnimator] actor-bound id=\"" + Narrow(actorId) + "\" map-size=" + std::to_string(binding->tierMap.size()));
+            return true;
+        }
+
+        if (TryGetCommandOptionValue(tokens, L"--show", value)) {
+            binding->redlineShow = NormalizeTitleScreenText(value);
+        }
+        if (TryGetCommandOptionValue(tokens, L"--color", value)) {
+            binding->redlineColor = NormalizeTitleScreenText(value);
+        }
+        binding->redlineEnabled = !HasCommandFlag(tokens, L"--off");
+        g_spriteSheetAnimatorState.active = true;
+        g_rendererStateDirty = true;
+        statusText = L"Actor animation redline " + std::wstring(binding->redlineEnabled ? L"enabled" : L"disabled") + L": " + actorId;
+    }
+
+    SendWorkerTelemetry(L"game-event", L"bge.event.sprite.redline.changed", statusText);
+
     return true;
 }
 
@@ -3479,6 +5278,124 @@ void ClampVectorShipVelocity(BgeObjectSlotState& slot, float maxSpeed)
         slot.velocityX *= scale;
         slot.velocityY *= scale;
     }
+}
+
+bool TickBgeSpriteSheetAnimator(double deltaMilliseconds)
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        return false;
+    }
+
+    struct BgePendingTelemetry {
+        std::wstring command;
+        std::wstring status;
+    };
+
+    std::vector<BgePendingTelemetry> pendingTelemetry;
+    bool dirty = false;
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        if (!g_spriteSheetAnimatorState.active || g_spriteSheetAnimatorState.actorBindings.empty()) {
+            return false;
+        }
+
+        float deltaSeconds = static_cast<float>((std::max)(0.0, deltaMilliseconds) / 1000.0);
+
+        for (auto& binding : g_spriteSheetAnimatorState.actorBindings) {
+            std::wstring nextSequenceId = binding.currentSequenceId;
+            if (!binding.tierMap.empty()) {
+                int tierValue = 0;
+                if (!binding.tierCounter.empty()) {
+                    const BgeCounterState* tierCounter = FindBgeCounterMutable(binding.tierCounter);
+                    if (tierCounter) {
+                        tierValue = tierCounter->value;
+                    }
+                }
+                binding.currentTier = tierValue;
+
+                bool exactTierMatch = false;
+                for (const auto& entry : binding.tierMap) {
+                    if (entry.tier == tierValue) {
+                        nextSequenceId = entry.sequenceId;
+                        exactTierMatch = true;
+                        break;
+                    }
+                }
+                if (!exactTierMatch && nextSequenceId.empty()) {
+                    nextSequenceId = binding.tierMap.front().sequenceId;
+                }
+            }
+            if (nextSequenceId.empty()) {
+                continue;
+            }
+
+            if (LowerArg(binding.currentSequenceId) != LowerArg(nextSequenceId)) {
+                binding.currentSequenceId = nextSequenceId;
+                binding.frameCursor = 0;
+                binding.frameAccumulatorSeconds = 0.0f;
+                AppendSpriteReplayDeterminismTraceLocked(binding, L"sequence.selected");
+                pendingTelemetry.push_back({
+                    L"bge.event.sprite.sequence.selected",
+                    L"actor=" + binding.actorId + L" tier=" + std::to_wstring(binding.currentTier) + L" sequence=" + binding.currentSequenceId
+                    });
+                dirty = true;
+            }
+
+            BgeAnimationSequenceState* sequence = FindAnimationSequenceMutable(binding.currentSequenceId);
+            if (!sequence || sequence->frames.empty()) {
+                continue;
+            }
+
+            bool frameChanged = false;
+            float fps = sequence->fps > 0.0f ? sequence->fps : 1.0f;
+            float frameDuration = 1.0f / fps;
+            if (!binding.previewPaused) binding.frameAccumulatorSeconds += deltaSeconds;
+
+            const int frameCount = static_cast<int>(sequence->frames.size());
+            while (!binding.previewPaused && binding.frameAccumulatorSeconds >= frameDuration) {
+                binding.frameAccumulatorSeconds -= frameDuration;
+                int nextCursor = binding.frameCursor + 1;
+                if (nextCursor >= frameCount) {
+                    nextCursor = sequence->loop ? 0 : (frameCount - 1);
+                }
+                if (nextCursor != binding.frameCursor) {
+                    binding.frameCursor = nextCursor;
+                    frameChanged = true;
+                    dirty = true;
+                }
+            }
+
+            int previousGroupIndex = binding.groupIndex;
+            if (SyncClipPosition(binding, *sequence)) dirty = true;
+
+            if (frameChanged) {
+                int progressPercent = frameCount > 1 ? (binding.frameCursor * 100) / (frameCount - 1) : 100;
+                pendingTelemetry.push_back({
+                    L"bge.event.sprite.translation.progress",
+                    L"actor=" + binding.actorId + L" progress=" + std::to_wstring(progressPercent)
+                    });
+            }
+
+            if (previousGroupIndex != binding.groupIndex) {
+                AppendSpriteReplayDeterminismTraceLocked(binding, L"page.changed");
+                pendingTelemetry.push_back({
+                    L"bge.event.sprite.page.changed",
+                    L"actor=" + binding.actorId + L" group=" + std::to_wstring(binding.groupIndex) + L"/" + std::to_wstring(binding.groupsTotal)
+                    });
+            }
+        }
+
+        if (dirty) {
+            g_rendererStateDirty = true;
+        }
+    }
+
+    for (const auto& telemetry : pendingTelemetry) {
+        SendWorkerTelemetry(L"game-event", telemetry.command, telemetry.status);
+    }
+
+    return dirty;
 }
 
 bool VectorShipPlayerAliveLocked()
@@ -4240,6 +6157,8 @@ std::wstring EditModeName(BgeEditMode mode)
         return L"Resize";
     case BgeEditMode::Rotate:
         return L"Rotate";
+    case BgeEditMode::Resolution:
+        return L"Resolution";
     }
     return L"Translate";
 }
@@ -4259,7 +6178,9 @@ std::wstring EditRateLabel()
 void UpdateEditModeStatus()
 {
     if (g_editModeStatus) {
-        std::wstring label = EditModeName(g_editMode) + L" " + EditRateLabel();
+        std::wstring label = g_editMode == BgeEditMode::Resolution
+            ? L"Resolution " + CurrentGameClientResolutionText()
+            : EditModeName(g_editMode) + L" " + EditRateLabel();
         SetWindowTextW(g_editModeStatus, label.c_str());
     }
 }
@@ -4275,6 +6196,9 @@ bool SetEditModeFromText(const std::wstring& modeText)
     }
     else if (lower == L"rotate" || lower == L"turn") {
         g_editMode = BgeEditMode::Rotate;
+    }
+    else if (lower == L"resolution") {
+        g_editMode = BgeEditMode::Resolution;
     }
     else {
         return false;
@@ -4541,24 +6465,6 @@ std::wstring BgePluginExplainText(const BgePluginDescriptor& descriptor)
     return text;
 }
 
-void AddBgePluginRegistryAttributesToOpNode(const std::shared_ptr<OpNode>& root)
-{
-    if (!root) {
-        return;
-    }
-
-    root->SetAttribute("plugin.registry", "enabled");
-    root->SetAttribute("plugin.registry.source", "bge.static.command-signatures");
-    for (const auto& descriptor : kBgePluginRegistry) {
-        std::string key = std::string("plugin.") + Narrow(descriptor.id);
-        root->SetAttribute(key, "available");
-        root->SetAttribute(key + ".kind", Narrow(descriptor.kind));
-        root->SetAttribute(key + ".command", Narrow(descriptor.command));
-        root->SetAttribute(key + ".flags", Narrow(descriptor.flags));
-        root->SetAttribute(key + ".emits", Narrow(descriptor.emits));
-    }
-}
-
 bool ExecuteBgePluginCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
 {
     std::wstring subcommand = tokens.size() >= 2 ? LowerArg(tokens[1]) : L"list";
@@ -4593,14 +6499,25 @@ bool ExecuteBgePluginCommand(const std::vector<std::wstring>& tokens, std::wstri
 
     if (subcommand == L"import-set" || subcommand == L"require-set" || subcommand == L"import-bundle" || subcommand == L"require-bundle" || subcommand == L"bundle" || subcommand == L"load-set") {
         if (tokens.size() < 3) {
-            statusText = L"Use: plugin import-set asteroids";
+            statusText = L"Use: plugin import-set asteroids|inti-chasqui";
             return false;
         }
 
         std::wstring setName = LowerArg(tokens[2]);
-        if (setName != L"asteroids" && setName != L"space-rocks") {
+        if (setName != L"asteroids" && setName != L"space-rocks" && setName != L"inti-chasqui" && setName != L"inti") {
             statusText = L"BGE plugin set not found: " + tokens[2];
             return false;
+        }
+
+        if (setName == L"inti-chasqui" || setName == L"inti") {
+            for (const auto* pluginId : kBgeIntiChasquiPluginSet) {
+                const BgePluginDescriptor* descriptor = FindBgePluginDescriptor(pluginId);
+                if (descriptor) {
+                    ImportBgePluginDescriptor(*descriptor);
+                }
+            }
+            statusText = L"Plugin set imported: inti-chasqui -> " + BgeImportedPluginText();
+            return true;
         }
 
         for (const auto* pluginId : kBgeAsteroidsPluginSet) {
@@ -4630,7 +6547,7 @@ bool ExecuteBgePluginCommand(const std::vector<std::wstring>& tokens, std::wstri
         return true;
     }
 
-    statusText = L"Use: plugin list | plugin import <plugin-id> | plugin import-set asteroids | plugin explain <plugin-id> | plugin commands";
+    statusText = L"Use: plugin list | plugin import <plugin-id> | plugin import-set asteroids|inti-chasqui | plugin explain <plugin-id> | plugin commands | author start <plugin-name>";
     return false;
 }
 
@@ -4644,6 +6561,596 @@ bool ExecuteBgeInspectCommand(const std::vector<std::wstring>& tokens, std::wstr
 
     statusText = L"Use: inspect commands";
     return false;
+}
+
+std::wstring BgeAuthorUsageText()
+{
+    return L"Use: author start <plugin-name> | author archetype <name> | author group objects|paths|triggers|ui|maps|buttons | author tool 0-9 | author placement arm <tool-id> <name-prefix> <command-template> | author placement link <tool-id> <command-template> | author placement cancel | author place <x> <y> [name] | author link <a> <b> | author trigger <node> <event> <action> | author bind background <asset> | author button add <name> | author button bind <name> <command> [window] | author button group <name> <group> | author button show|hide | author test | author save [name] | author package [name] | author warp";
+}
+
+void RecordBgeAuthorReceipt(const std::wstring& eventName, const std::wstring& detail)
+{
+    std::wstring receipt = eventName;
+    if (!detail.empty()) {
+        receipt += L" " + detail;
+    }
+    g_authorReceiptLog.push_back(receipt);
+    LogRendererMessage("[BgeAuthor] " + Narrow(receipt));
+}
+
+bool BgeAuthorNeedsSession(std::wstring& statusText)
+{
+    if (g_authorSessionActive) {
+        return true;
+    }
+    statusText = L"Use author start <plugin-name> before editing";
+    return false;
+}
+
+std::wstring BgeAuthorSessionLabel()
+{
+    return g_authorSessionName.empty() ? L"untitled" : g_authorSessionName;
+}
+
+std::wstring BgeAuthorReceiptText()
+{
+    std::wstring text;
+    for (const std::wstring& receipt : g_authorReceiptLog) {
+        text += receipt + L"\r\n";
+    }
+    return text;
+}
+
+std::wstring BgeAuthorEnvelopeText(const std::wstring& packageName)
+{
+    std::wstring text = L"bge-author-envelope-v1\r\n";
+    text += L"name=" + packageName + L"\r\n";
+    text += L"session=" + BgeAuthorSessionLabel() + L"\r\n";
+    text += L"group=" + g_authorActiveGroup + L"\r\n";
+    text += L"tool=" + std::to_wstring(g_authorToolCandidate) + L"\r\n";
+    text += L"receipt-count=" + std::to_wstring(g_authorReceiptLog.size()) + L"\r\n";
+    for (size_t index = 0; index < g_authorReceiptLog.size(); ++index) {
+        text += L"receipt." + std::to_wstring(index + 1) + L"=" + g_authorReceiptLog[index] + L"\r\n";
+    }
+    if (!g_authorArchetype.empty()) {
+        text += L"archetype=" + g_authorArchetype + L"\r\n";
+    }
+    text += L"button-count=" + std::to_wstring(g_authorButtons.size()) + L"\r\n";
+    for (size_t index = 0; index < g_authorButtons.size(); ++index) {
+        const BgeAuthorButtonBinding& binding = g_authorButtons[index];
+        text += L"button." + std::to_wstring(index + 1) + L"=" + binding.name + L" group=" + binding.group + L" command=" + binding.command + L"\r\n";
+    }
+    return text;
+}
+
+bool SaveBgeAuthorEnvelope(const std::wstring& requestedName, bool packageBundle, std::wstring& statusText)
+{
+    if (!BgeAuthorNeedsSession(statusText)) {
+        return false;
+    }
+
+    std::wstring packageName = SafeExportFileStem(requestedName.empty() ? BgeAuthorSessionLabel() : requestedName);
+    std::filesystem::path outputDir = std::filesystem::current_path() / (packageBundle ? "exports" : "authoring") / Narrow(packageName);
+    std::error_code fsError;
+    std::filesystem::create_directories(outputDir, fsError);
+    if (fsError) {
+        statusText = L"Could not create authoring directory: " + outputDir.wstring();
+        return false;
+    }
+
+    RecordBgeAuthorReceipt(packageBundle ? L"bge.event.author.packaged" : L"bge.event.author.saved", packageName);
+
+    std::filesystem::path envelopePath = outputDir / (Narrow(packageName) + ".bge-author-envelope.txt");
+    std::wstring errorText;
+    if (!WriteUtf8TextFile(envelopePath, BgeAuthorEnvelopeText(packageName), errorText)) {
+        statusText = errorText;
+        return false;
+    }
+
+    std::filesystem::path receiptPath = outputDir / (Narrow(packageName) + ".author-receipts.commands");
+    if (!WriteUtf8TextFile(receiptPath, BgeAuthorReceiptText(), errorText)) {
+        statusText = errorText;
+        return false;
+    }
+
+    if (packageBundle) {
+        std::filesystem::path manifestPath = outputDir / (Narrow(packageName) + ".plugin-package.txt");
+        std::wstring manifest = L"bge-plugin-package-v1\r\n";
+        manifest += L"name=" + packageName + L"\r\n";
+        manifest += L"author-envelope=" + envelopePath.filename().wstring() + L"\r\n";
+        manifest += L"receipts=" + receiptPath.filename().wstring() + L"\r\n";
+        manifest += L"runtime=absent-safe-static-fallback\r\n";
+        if (!WriteUtf8TextFile(manifestPath, manifest, errorText)) {
+            statusText = errorText;
+            return false;
+        }
+    }
+
+    statusText = std::wstring(packageBundle ? L"Author package written: " : L"Author envelope saved: ") + envelopePath.wstring();
+    return true;
+}
+
+int FindAuthorButtonIndex(const std::wstring& name)
+{
+    for (size_t index = 0; index < g_authorButtons.size(); ++index) {
+        if (g_authorButtons[index].name == name) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
+void ClearAuthorButtons()
+{
+    for (BgeAuthorButtonBinding& binding : g_authorButtons) {
+        if (binding.control) {
+            DestroyWindow(binding.control);
+            binding.control = nullptr;
+        }
+    }
+    g_authorButtons.clear();
+    BgeSetRenderTopInset(BGE_AUTHOR_STRIP_BASE_INSET);
+    if (g_hWnd) {
+        InvalidateRect(g_hWnd, nullptr, FALSE);
+    }
+}
+
+void RefreshAuthorButtonStrip()
+{
+    if (g_studioVisible || g_playerRuntimeMode || g_isController || !CurrentProcessOwnsGameLoop() || !g_hWnd) {
+        return;
+    }
+
+    RECT client{};
+    GetClientRect(g_hWnd, &client);
+    int width = (std::max)(320, static_cast<int>(client.right - client.left));
+    int right = width - 8;
+    int x = 8;
+    int y = BGE_AUTHOR_STRIP_TOP;
+    int rows = g_authorButtons.empty() ? 0 : 1;
+
+    for (size_t index = 0; index < g_authorButtons.size() && index < BGE_AUTHOR_BUTTON_MAX; ++index) {
+        BgeAuthorButtonBinding& binding = g_authorButtons[index];
+        int buttonWidth = (std::max)(64, static_cast<int>(binding.name.size()) * 9 + 20);
+        if (!binding.control) {
+            binding.control = CreateControl(g_hWnd, L"BUTTON", binding.name.c_str(), BS_PUSHBUTTON | WS_TABSTOP,
+                IDC_BGE_AUTHOR_BUTTON_BASE + static_cast<int>(index), x, y, buttonWidth, BGE_AUTHOR_BUTTON_HEIGHT);
+        }
+        if (!binding.control) {
+            continue;
+        }
+        if (!g_authorButtonsVisible) {
+            ShowWindow(binding.control, SW_HIDE);
+            continue;
+        }
+        if (x + buttonWidth > right && x > 8) {
+            x = 8;
+            y += BGE_AUTHOR_ROW_STRIDE;
+            ++rows;
+        }
+        ShowWindow(binding.control, SW_SHOW);
+        SetWindowPos(binding.control, nullptr, x, y, buttonWidth, BGE_AUTHOR_BUTTON_HEIGHT, SWP_NOZORDER | SWP_NOACTIVATE);
+        x += buttonWidth + BGE_AUTHOR_BUTTON_GAP;
+    }
+
+    bool stripActive = g_authorButtonsVisible && !g_authorButtons.empty();
+    BgeSetRenderTopInset(stripActive
+        ? static_cast<float>(BGE_AUTHOR_STRIP_TOP + rows * BGE_AUTHOR_ROW_STRIDE)
+        : BGE_AUTHOR_STRIP_BASE_INSET);
+    InvalidateRect(g_hWnd, nullptr, FALSE);
+}
+
+void ExecuteAuthorButtonClick(int buttonIndex)
+{
+    if (buttonIndex < 0 || buttonIndex >= static_cast<int>(g_authorButtons.size())) {
+        return;
+    }
+
+    // Copy the binding: the bound command may mutate g_authorButtons.
+    BgeAuthorButtonBinding binding = g_authorButtons[buttonIndex];
+    std::wstring statusText;
+    if (binding.command.empty()) {
+        RecordBgeAuthorReceipt(L"bge.event.author.button.clicked", binding.name + L" (unbound)");
+        SetCommandStatus(L"Button '" + binding.name + L"' has no command; use author button bind " + binding.name + L" <command>");
+        return;
+    }
+
+    bool ok = ExecuteCommandText(binding.command, statusText);
+    RecordBgeAuthorReceipt(L"bge.event.author.button.clicked", binding.name + L" -> " + binding.command + (ok ? L"" : L" (failed)"));
+    SetCommandStatus(statusText);
+}
+
+bool ExecuteBgeAuthorCommand(const std::vector<std::wstring>& tokens, std::wstring& statusText)
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        statusText = L"author commands run in bge.game-loop";
+        return false;
+    }
+
+    std::wstring subcommand = tokens.size() >= 2 ? LowerArg(tokens[1]) : L"status";
+    if (subcommand == L"help" || subcommand == L"commands") {
+        statusText = BgeAuthorUsageText();
+        return true;
+    }
+
+    if (subcommand == L"start") {
+        if (tokens.size() < 3) {
+            statusText = L"Use: author start <plugin-name>";
+            return false;
+        }
+        g_authorSessionActive = true;
+        g_authorSessionName = NormalizeTitleScreenText(JoinCommandTokens(tokens, 2));
+        g_authorActiveGroup = L"objects";
+        g_authorToolCandidate = 0;
+        g_authorReceiptLog.clear();
+        g_authorArchetype.clear();
+        g_authorPlacement = {};
+        ClearAuthorButtons();
+        RecordBgeAuthorReceipt(L"bge.event.author.started", g_authorSessionName);
+        statusText = L"Authoring: " + g_authorSessionName + L" | Arrows/WASD move, Space acts, Enter commits, M/Esc goes back, PgUp/PgDn cycles groups, 0-9 picks candidates";
+        return true;
+    }
+
+    if (subcommand == L"status") {
+        statusText = g_authorSessionActive
+            ? L"Authoring " + BgeAuthorSessionLabel() + L" group=" + g_authorActiveGroup + L" tool=" + std::to_wstring(g_authorToolCandidate)
+                + L" placement=" + (g_authorPlacement.mode == BgeAuthorPlacementMode::None ? L"none" : g_authorPlacement.toolId)
+                + L" receipts=" + std::to_wstring(g_authorReceiptLog.size())
+            : L"Authoring inactive";
+        return true;
+    }
+
+    if (!BgeAuthorNeedsSession(statusText)) {
+        return false;
+    }
+
+    if (subcommand == L"group") {
+        if (tokens.size() < 3) {
+            statusText = L"Use: author group objects|paths|triggers|ui|maps|buttons";
+            return false;
+        }
+        std::wstring groupName = LowerArg(tokens[2]);
+        if (groupName != L"objects" && groupName != L"paths" && groupName != L"triggers" && groupName != L"ui" && groupName != L"maps" && groupName != L"buttons") {
+            statusText = L"Use: author group objects|paths|triggers|ui|maps|buttons";
+            return false;
+        }
+        g_authorActiveGroup = groupName;
+        RecordBgeAuthorReceipt(L"bge.event.author.group", groupName);
+        statusText = L"Author group: " + g_authorActiveGroup;
+        return true;
+    }
+
+    if (subcommand == L"tool") {
+        int candidate = 0;
+        if (tokens.size() < 3 || !TryParseIntArg(tokens[2], candidate) || candidate < 0 || candidate > 9) {
+            statusText = L"Use: author tool 0-9";
+            return false;
+        }
+        g_authorToolCandidate = candidate;
+        RecordBgeAuthorReceipt(L"bge.event.author.tool", std::to_wstring(candidate));
+        statusText = L"Author tool candidate: " + std::to_wstring(candidate);
+        return true;
+    }
+
+    if (subcommand == L"placement") {
+        std::wstring action = tokens.size() >= 3 ? LowerArg(tokens[2]) : L"status";
+        if (action == L"cancel" || action == L"off") {
+            std::wstring previousTool = g_authorPlacement.toolId;
+            g_authorPlacement = {};
+            RecordBgeAuthorReceipt(L"bge.event.author.placement.cancelled", previousTool);
+            statusText = L"Author placement cancelled";
+            return true;
+        }
+        if (action == L"status") {
+            statusText = g_authorPlacement.mode == BgeAuthorPlacementMode::None
+                ? L"Author placement inactive"
+                : L"Author placement armed: " + g_authorPlacement.toolId + L" next=" + g_authorPlacement.namePrefix + L"-" + std::to_wstring(g_authorPlacement.nextOrdinal);
+            return true;
+        }
+        if (action == L"link") {
+            if (tokens.size() < 5) {
+                statusText = L"Use: author placement link <tool-id> <command-template containing {a} and {b}>";
+                return false;
+            }
+            std::wstring commandTemplate = JoinCommandTokens(tokens, 4);
+            if (commandTemplate.find(L"{a}") == std::wstring::npos
+                || commandTemplate.find(L"{b}") == std::wstring::npos) {
+                statusText = L"Placement link template must contain {a} and {b}";
+                return false;
+            }
+            g_authorPlacement.mode = BgeAuthorPlacementMode::EndpointLink;
+            g_authorPlacement.toolId = LowerArg(tokens[3]);
+            g_authorPlacement.namePrefix.clear();
+            g_authorPlacement.commandTemplate = commandTemplate;
+            g_authorPlacement.pendingEndpoint.clear();
+            g_authorPlacement.nextOrdinal = 1;
+            RecordBgeAuthorReceipt(L"bge.event.author.placement.armed", g_authorPlacement.toolId + L" -> " + commandTemplate);
+            statusText = L"Author placement armed: " + g_authorPlacement.toolId;
+            return true;
+        }
+        if (action != L"arm" || tokens.size() < 6) {
+            statusText = L"Use: author placement arm <tool-id> <name-prefix> <command-template containing {name} {x} {y}> | author placement link <tool-id> <command-template containing {a} {b}> | author placement cancel";
+            return false;
+        }
+
+        std::wstring commandTemplate = JoinCommandTokens(tokens, 5);
+        if (commandTemplate.find(L"{name}") == std::wstring::npos
+            || commandTemplate.find(L"{x}") == std::wstring::npos
+            || commandTemplate.find(L"{y}") == std::wstring::npos) {
+            statusText = L"Placement command template must contain {name}, {x}, and {y}";
+            return false;
+        }
+
+        g_authorPlacement.mode = BgeAuthorPlacementMode::CommandTemplate;
+        g_authorPlacement.toolId = LowerArg(tokens[3]);
+        g_authorPlacement.namePrefix = SanitizeFileToken(tokens[4]);
+        g_authorPlacement.commandTemplate = commandTemplate;
+        g_authorPlacement.nextOrdinal = 1;
+        RecordBgeAuthorReceipt(L"bge.event.author.placement.armed", g_authorPlacement.toolId + L" -> " + commandTemplate);
+        statusText = L"Author placement armed: " + g_authorPlacement.toolId;
+        return true;
+    }
+
+    if (subcommand == L"place") {
+        if (tokens.size() < 4) {
+            statusText = L"Use: author place <x> <y> [name]";
+            return false;
+        }
+        std::wstring detail = tokens[2] + L" " + tokens[3];
+        if (tokens.size() > 4) {
+            detail += L" " + JoinCommandTokens(tokens, 4);
+        }
+        RecordBgeAuthorReceipt(L"bge.event.author.placed", detail);
+        statusText = L"Author placed: " + detail;
+        return true;
+    }
+
+    if (subcommand == L"link") {
+        if (tokens.size() < 4) {
+            statusText = L"Use: author link <a> <b>";
+            return false;
+        }
+        std::wstring detail = tokens[2] + L" " + tokens[3];
+        RecordBgeAuthorReceipt(L"bge.event.author.linked", detail);
+        statusText = L"Author linked: " + detail;
+        return true;
+    }
+
+    if (subcommand == L"trigger") {
+        if (tokens.size() < 5) {
+            statusText = L"Use: author trigger <node> <event> <action>";
+            return false;
+        }
+        std::wstring detail = tokens[2] + L" " + tokens[3] + L" " + JoinCommandTokens(tokens, 4);
+        RecordBgeAuthorReceipt(L"bge.event.author.triggered", detail);
+        statusText = L"Author trigger: " + detail;
+        return true;
+    }
+
+    if (subcommand == L"bind") {
+        if (tokens.size() < 4 || LowerArg(tokens[2]) != L"background") {
+            statusText = L"Use: author bind background <asset>";
+            return false;
+        }
+        std::wstring detail = L"background " + JoinCommandTokens(tokens, 3);
+        RecordBgeAuthorReceipt(L"bge.event.author.bound", detail);
+        statusText = L"Author binding: " + detail;
+        return true;
+    }
+
+    if (subcommand == L"archetype") {
+        if (tokens.size() < 3) {
+            statusText = L"Use: author archetype <name>";
+            return false;
+        }
+        g_authorArchetype = LowerArg(JoinCommandTokens(tokens, 2));
+        RecordBgeAuthorReceipt(L"bge.event.author.archetype", g_authorArchetype);
+        statusText = L"Author archetype: " + g_authorArchetype;
+        return true;
+    }
+
+    if (subcommand == L"button") {
+        if (tokens.size() < 3) {
+            statusText = L"Use: author button add|bind|group|show|hide ...";
+            return false;
+        }
+        std::wstring action = LowerArg(tokens[2]);
+        if (action == L"show" || action == L"hide") {
+            g_authorButtonsVisible = (action == L"show");
+            RefreshAuthorButtonStrip();
+            RecordBgeAuthorReceipt(L"bge.event.author.button.visibility", action);
+            statusText = g_authorButtonsVisible ? L"Author buttons shown" : L"Author buttons hidden";
+            return true;
+        }
+        if (tokens.size() < 4) {
+            statusText = L"Use: author button add|bind|group ...";
+            return false;
+        }
+        if (action == L"add") {
+            std::wstring name = tokens[3];
+            if (FindAuthorButtonIndex(name) >= 0) {
+                statusText = L"Author button exists: " + name;
+                return false;
+            }
+            if (g_authorButtons.size() >= BGE_AUTHOR_BUTTON_MAX) {
+                statusText = L"Author button limit reached (" + std::to_wstring(BGE_AUTHOR_BUTTON_MAX) + L")";
+                return false;
+            }
+            g_authorButtons.push_back({ name, L"", g_authorActiveGroup, nullptr });
+            RefreshAuthorButtonStrip();
+            std::wstring detail = JoinCommandTokens(tokens, 3);
+            RecordBgeAuthorReceipt(L"bge.event.author.button.added", detail);
+            statusText = L"Author button added: " + detail;
+            return true;
+        }
+        if (action == L"bind") {
+            if (tokens.size() < 5) {
+                statusText = L"Use: author button bind <name> <command> [window]";
+                return false;
+            }
+            std::wstring name = tokens[3];
+            int buttonIndex = FindAuthorButtonIndex(name);
+            if (buttonIndex < 0) {
+                if (g_authorButtons.size() >= BGE_AUTHOR_BUTTON_MAX) {
+                    statusText = L"Author button limit reached (" + std::to_wstring(BGE_AUTHOR_BUTTON_MAX) + L")";
+                    return false;
+                }
+                g_authorButtons.push_back({ name, L"", g_authorActiveGroup, nullptr });
+                buttonIndex = static_cast<int>(g_authorButtons.size()) - 1;
+            }
+            g_authorButtons[buttonIndex].command = JoinCommandTokens(tokens, 4);
+            RefreshAuthorButtonStrip();
+            std::wstring detail = JoinCommandTokens(tokens, 3);
+            RecordBgeAuthorReceipt(L"bge.event.author.button.bound", detail);
+            statusText = L"Author button bound: " + detail;
+            return true;
+        }
+        if (action == L"group") {
+            if (tokens.size() < 5) {
+                statusText = L"Use: author button group <name> <group>";
+                return false;
+            }
+            std::wstring name = tokens[3];
+            int buttonIndex = FindAuthorButtonIndex(name);
+            if (buttonIndex < 0) {
+                if (g_authorButtons.size() >= BGE_AUTHOR_BUTTON_MAX) {
+                    statusText = L"Author button limit reached (" + std::to_wstring(BGE_AUTHOR_BUTTON_MAX) + L")";
+                    return false;
+                }
+                g_authorButtons.push_back({ name, L"", g_authorActiveGroup, nullptr });
+                buttonIndex = static_cast<int>(g_authorButtons.size()) - 1;
+            }
+            g_authorButtons[buttonIndex].group = LowerArg(tokens[4]);
+            RefreshAuthorButtonStrip();
+            std::wstring detail = JoinCommandTokens(tokens, 3);
+            RecordBgeAuthorReceipt(L"bge.event.author.button.grouped", detail);
+            statusText = L"Author button grouped: " + detail;
+            return true;
+        }
+        statusText = L"Use: author button add|bind|group|show|hide ...";
+        return false;
+    }
+
+    if (subcommand == L"test") {
+        RecordBgeAuthorReceipt(L"bge.event.author.tested", BgeAuthorSessionLabel());
+        statusText = L"Author test receipt recorded; run the authored game command from this recipe/history";
+        return true;
+    }
+
+    if (subcommand == L"save") {
+        return SaveBgeAuthorEnvelope(tokens.size() > 2 ? JoinCommandTokens(tokens, 2) : L"", false, statusText);
+    }
+
+    if (subcommand == L"package") {
+        return SaveBgeAuthorEnvelope(tokens.size() > 2 ? JoinCommandTokens(tokens, 2) : L"", true, statusText);
+    }
+
+    if (subcommand == L"warp") {
+        RecordBgeAuthorReceipt(L"bge.event.author.warp", BgeAuthorSessionLabel());
+        statusText = L"Author warp receipt recorded for " + BgeAuthorSessionLabel();
+        return true;
+    }
+
+    statusText = BgeAuthorUsageText();
+    return false;
+}
+
+void ReplaceBgeAuthorPlacementToken(std::wstring& text, const std::wstring& token, const std::wstring& value)
+{
+    size_t offset = 0;
+    while ((offset = text.find(token, offset)) != std::wstring::npos) {
+        text.replace(offset, token.size(), value);
+        offset += value.size();
+    }
+}
+
+std::wstring ExpandBgeAuthorPlacementCommand(const BgeAuthorPlacementState& placement, const std::wstring& name, float normalizedX, float normalizedY)
+{
+    std::wostringstream xText;
+    xText << std::fixed << std::setprecision(6) << normalizedX;
+    std::wostringstream yText;
+    yText << std::fixed << std::setprecision(6) << normalizedY;
+
+    std::wstring command = placement.commandTemplate;
+    ReplaceBgeAuthorPlacementToken(command, L"{name}", name);
+    ReplaceBgeAuthorPlacementToken(command, L"{x}", xText.str());
+    ReplaceBgeAuthorPlacementToken(command, L"{y}", yText.str());
+    return command;
+}
+
+BgeGameModule* ResolveActiveAuthorGameModule()
+{
+    if (CurrentActiveGameModule() == BgeActiveGameModule::Inti) {
+        return TryGetIntiGameModule();
+    }
+    if (CurrentActiveGameModule() == BgeActiveGameModule::Asteroid) {
+        return &BgeAsteroidGameModule();
+    }
+    return TryGetIntiGameModule();
+}
+
+bool TryHandleAuthorPlacementClick(int x, int y)
+{
+    if (!CurrentProcessOwnsGameLoop() || g_playerRuntimeMode || !g_authorSessionActive
+        || g_authorPlacement.mode == BgeAuthorPlacementMode::None || !g_hWnd) {
+        return false;
+    }
+
+    BgeGameViewport viewport = CurrentGameViewport();
+    if (x < 0 || static_cast<float>(x) > viewport.width
+        || static_cast<float>(y) < viewport.playTop || static_cast<float>(y) > viewport.height) {
+        return false;
+    }
+
+    float normalizedX = ClampFloat(static_cast<float>(x) / viewport.width, 0.0f, 1.0f);
+    float normalizedY = ClampFloat((static_cast<float>(y) - viewport.playTop) / viewport.playHeight, 0.0f, 1.0f);
+
+    if (g_authorPlacement.mode == BgeAuthorPlacementMode::EndpointLink) {
+        BgeGameModule* gameModule = ResolveActiveAuthorGameModule();
+        if (gameModule != nullptr) {
+            BgeGameRuntime runtime = CreateGameRuntime();
+            std::wstring pointName;
+            if (gameModule->HitTestNamedPoint(runtime, normalizedX, normalizedY, pointName) && !pointName.empty()) {
+                RecordBgeAuthorReceipt(L"bge.event.author.link.endpoint", pointName);
+                if (g_authorPlacement.pendingEndpoint.empty()) {
+                    g_authorPlacement.pendingEndpoint = pointName;
+                    SetCommandStatus(L"Author link start: " + pointName);
+                    if (g_studioVisible) Studio::Hint(pointName + L" selected. Click the second point.");
+                    return true;
+                }
+
+                std::wstring endpointA = g_authorPlacement.pendingEndpoint;
+                std::wstring endpointB = pointName;
+                g_authorPlacement.pendingEndpoint.clear();
+
+                std::wstring expandedCommand = g_authorPlacement.commandTemplate;
+                ReplaceBgeAuthorPlacementToken(expandedCommand, L"{a}", endpointA);
+                ReplaceBgeAuthorPlacementToken(expandedCommand, L"{b}", endpointB);
+
+                std::wstring commandStatus;
+                bool ok = ExecuteCommandText(expandedCommand, commandStatus);
+
+                if (g_studioVisible) Studio::Hint(commandStatus);
+                RecordBgeAuthorReceipt(L"bge.event.author.map-link", expandedCommand + (ok ? L"" : L" (failed)"));
+                SetCommandStatus(L"Author link: " + expandedCommand + (commandStatus.empty() ? L"" : L" | " + commandStatus));
+                return true;
+            }
+        }
+        return true;
+    }
+
+    std::wstring name = g_authorPlacement.namePrefix + L"-" + std::to_wstring(g_authorPlacement.nextOrdinal);
+    std::wstring expandedCommand = ExpandBgeAuthorPlacementCommand(g_authorPlacement, name, normalizedX, normalizedY);
+    std::wstring commandStatus;
+    bool ok = ExecuteCommandText(expandedCommand, commandStatus);
+
+    if (g_studioVisible) Studio::Hint(commandStatus);
+    RecordBgeAuthorReceipt(L"bge.event.author.map-placement", expandedCommand + (ok ? L"" : L" (failed)"));
+    SetCommandStatus(L"Author placement: " + expandedCommand + (commandStatus.empty() ? L"" : L" | " + commandStatus));
+    if (ok) {
+        ++g_authorPlacement.nextOrdinal;
+    }
+    return true;
 }
 
 bool TryParseFloatArg(const std::wstring& text, float& value)
@@ -4745,7 +7252,15 @@ void ParseRuntimeArgs()
 
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
-        if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
+        if (arg == L"--fuzzball-demo") {
+            g_fuzzDemoRequested = true;
+            g_workerRoleRequested = true;
+            g_workerName = L"bge.game-loop";
+            continue;
+        }
+        if (arg == L"--studio") g_studioRequested = true;
+        else if (arg == L"--material-panel" && i+1 < argc) g_materialHost = wcstoul(argv[++i],nullptr,10);
+        else if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
             g_playerRuntimeMode = true;
         }
         else if ((arg == L"--game-title" || arg == L"--player-title") && i + 1 < argc) {
@@ -5066,7 +7581,13 @@ void ParseRuntimeArgs()
         }
     }
 
+    if (g_studioRequested && !g_playerRuntimeMode) {
+        g_workerName = L"bge.game-loop";
+        g_workerRoleRequested = true;
+        if (g_sessionCliName.empty()) ApplySessionName(L"studio-" + std::to_wstring(GetCurrentProcessId()));
+    }
     if (g_playerRuntimeMode) {
+        g_studioRequested = false;
         g_workerName = L"bge.game-loop";
         g_workerRoleRequested = true;
         g_launchBasicGameStack = false;
@@ -5081,9 +7602,9 @@ void ParseRuntimeArgs()
 
 class CoordLock {
 public:
-    explicit CoordLock(HANDLE handle) : handle_(handle), locked_(false) {
+    explicit CoordLock(HANDLE handle, DWORD timeout = 5000) : handle_(handle), locked_(false) {
         if (handle_) {
-            DWORD result = WaitForSingleObject(handle_, 5000);
+            DWORD result = WaitForSingleObject(handle_, timeout);
             locked_ = (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED);
         }
     }
@@ -5353,37 +7874,6 @@ void UpdateRoleWindowTitle(HWND hWnd)
     SetWindowTextW(hWnd, title.c_str());
 }
 
-void BootstrapRoleOpNode()
-{
-    std::string role = g_isController ? "bge.controller" : Narrow(g_workerName);
-    auto root = std::make_shared<OpNode>(role.empty() ? "bge.worker" : role);
-    root->SetAttribute("bge.role", g_isController ? "controller" : "worker");
-    root->SetAttribute("bge.worker.name", role);
-    root->SetAttribute("runtime.game-loop", CurrentProcessOwnsGameLoop() ? "enabled" : "disabled");
-    root->SetAttribute("plugin.opnode", "enabled");
-    root->SetAttribute("plugin.game-loop", (role == "bge.game-loop") ? "enabled" : "available");
-    root->SetAttribute("plugin.directx11", (role == "bge.game-loop") ? "enabled" : "available");
-    root->SetAttribute("plugin.directx12", "available");
-    root->SetAttribute("animation.2d.bouncing-ball", (role == "bge.game-loop") ? "enabled" : "available");
-    root->SetAttribute("plugin.scene-3d", (role == "bge.scene-3d") ? "enabled" : "available");
-    root->SetAttribute("plugin.images", (role == "bge.images") ? "enabled" : "available");
-    root->SetAttribute("plugin.sound", (role == "bge.sound") ? "enabled" : "available");
-    root->SetAttribute("plugin.sample-game", (role == "bge.sample-game-one" || role == "bge.sample-game-two") ? "enabled" : "available");
-    AddBgePluginRegistryAttributesToOpNode(root);
-    root->SetAttribute("environment", "basic-3d");
-    if (role == "bge.game-loop") {
-        root->AddOperation(std::make_shared<DirectX11BouncingBallOperation>());
-        root->AddOperation(std::make_shared<BgeAudioPluginOperation>());
-        root->AddOperation(std::make_shared<BgeBreakableRockFieldPluginOperation>());
-        root->AddOperation(std::make_shared<BgeProjectilePluginOperation>());
-        root->AddOperation(std::make_shared<BgeScoreboardPluginOperation>());
-        root->AddOperation(std::make_shared<BgeTitleScreenPluginOperation>());
-        root->AddOperation(std::make_shared<BgeVectorShipPluginOperation>());
-    }
-    root->AddOperation(std::make_shared<BasicGameRoleOperation>());
-    root->PerformOperations();
-}
-
 bool DirectXRendererActive()
 {
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
@@ -5487,6 +7977,39 @@ std::wstring TrimText(const std::wstring& value)
     }
     size_t last = value.find_last_not_of(L" \t\r\n");
     return value.substr(first, last - first + 1);
+}
+
+std::wstring SanitizeFileToken(const std::wstring& value)
+{
+    std::wstring trimmed = TrimText(value);
+    std::wstring token;
+    token.reserve(trimmed.size());
+    bool lastUnderscore = false;
+    for (wchar_t ch : trimmed) {
+        bool allowed = (ch >= L'a' && ch <= L'z')
+            || (ch >= L'A' && ch <= L'Z')
+            || (ch >= L'0' && ch <= L'9')
+            || ch == L'-'
+            || ch == L'_';
+        if (allowed) {
+            token += ch;
+            lastUnderscore = false;
+        }
+        else if (!lastUnderscore) {
+            token += L'_';
+            lastUnderscore = true;
+        }
+    }
+    while (!token.empty() && token.front() == L'_') {
+        token.erase(token.begin());
+    }
+    while (!token.empty() && token.back() == L'_') {
+        token.pop_back();
+    }
+    if (token.empty()) {
+        token = L"template";
+    }
+    return token;
 }
 
 std::wstring ConstructionArtifactExtension(const std::wstring& path)
@@ -6156,6 +8679,12 @@ std::vector<std::wstring> BuildExportFeatureSetLedger(const std::vector<std::wst
         else if (verb == L"title-screen") {
             AddExportFeatureSet(features, L"bge.piece.title-screen");
         }
+        else if (verb == L"sprite-sheet" || verb == L"animation-sequence" || verb == L"animation-profile") {
+            AddExportFeatureSet(features, L"bge.piece.sprite-sheet-animator");
+        }
+        else if (verb == L"actor" && tokens.size() >= 2 && LowerArg(tokens[1]) == L"animation") {
+            AddExportFeatureSet(features, L"bge.piece.sprite-sheet-animator");
+        }
     }
     return features;
 }
@@ -6189,6 +8718,7 @@ std::vector<std::wstring> BuildExportCommandsFromCurrentState()
     BgeScoreboardState scoreboard;
     BgeBreakableRockFieldState rockField;
     BgeUfoState ufo;
+    BgeSpriteSheetAnimatorState spriteAnimator;
     std::vector<BgeCounterState> counters;
     std::vector<BgeProjectileDefinition> projectiles;
     BgeVectorShipState vectorShip;
@@ -6203,6 +8733,7 @@ std::vector<std::wstring> BuildExportCommandsFromCurrentState()
         scoreboard = g_scoreboardState;
         rockField = g_breakableRockFieldState;
         ufo = g_ufoState;
+        spriteAnimator = g_spriteSheetAnimatorState;
         counters = g_bgeCounters;
         projectiles = g_projectileDefinitions;
         vectorShip = g_vectorShipState;
@@ -6313,6 +8844,79 @@ std::vector<std::wstring> BuildExportCommandsFromCurrentState()
         commands.push_back(command);
     }
 
+    for (const BgeSpriteSheetState& sheet : spriteAnimator.sheets) {
+        std::wstring command = L"sprite-sheet create --id " + CommandFileArg(sheet.id)
+            + L" --image " + CommandFileArg(sheet.imagePath)
+            + L" --columns " + std::to_wstring(sheet.columns)
+            + L" --rows " + std::to_wstring(sheet.rows)
+            + L" --frame-size " + std::to_wstring(sheet.frameWidth) + L"x" + std::to_wstring(sheet.frameHeight)
+            + L" --alpha-source " + CommandFileArg(sheet.premultipliedAlpha ? L"premultiplied" : L"straight")
+            + L" --alpha-cutoff " + std::to_wstring(sheet.alphaCutoff);
+        command += sheet.preserveAlpha ? L" --preserve-alpha" : L" --no-preserve-alpha";
+        command += sheet.transparentBackground ? L" --transparent-background" : L" --opaque-background";
+        commands.push_back(command);
+    }
+
+    for (const BgeAnimationSequenceState& sequence : spriteAnimator.sequences) {
+        std::wstring framesText;
+        for (size_t frameIndex = 0; frameIndex < sequence.frames.size(); ++frameIndex) {
+            if (frameIndex > 0) {
+                framesText += L"|";
+            }
+            framesText += std::to_wstring(sequence.frames[frameIndex]);
+        }
+        std::wstring command = L"animation-sequence create --id " + CommandFileArg(sequence.id)
+            + L" --sheet " + CommandFileArg(sequence.sheetId)
+            + L" --frames " + CommandFileArg(framesText)
+            + L" --fps " + std::to_wstring(sequence.fps);
+        command += sequence.loop ? L" --loop" : L" --no-loop";
+        commands.push_back(command);
+    }
+
+    for (const BgeAnimationProfileState& profile : spriteAnimator.profiles) {
+        commands.push_back(L"animation-profile create --id " + CommandFileArg(profile.id)
+            + L" --default " + CommandFileArg(profile.defaultSequenceId));
+        for (const BgeAnimationModeBinding& modeBinding : profile.modeBindings) {
+            commands.push_back(L"animation-profile mode set --id " + CommandFileArg(profile.id)
+                + L" --mode " + CommandFileArg(modeBinding.modeId)
+                + L" --sequence " + CommandFileArg(modeBinding.sequenceId));
+        }
+    }
+
+    for (const BgeActorAnimationBindingState& binding : spriteAnimator.actorBindings) {
+        std::wstring mapText;
+        for (size_t mapIndex = 0; mapIndex < binding.tierMap.size(); ++mapIndex) {
+            if (mapIndex > 0) {
+                mapText += L"|";
+            }
+            mapText += std::to_wstring(binding.tierMap[mapIndex].tier) + L":" + binding.tierMap[mapIndex].sequenceId;
+        }
+        std::wstring command = L"actor animation bind --id " + CommandFileArg(binding.actorId)
+            + L" --tier-counter " + CommandFileArg(binding.tierCounter)
+            + L" --map " + CommandFileArg(mapText);
+        if (!binding.profileId.empty()) {
+            command += L" --profile " + CommandFileArg(binding.profileId);
+        }
+        commands.push_back(command);
+
+        if (!binding.profileId.empty() && !binding.activeModeId.empty()) {
+            commands.push_back(L"actor animation auto --id " + CommandFileArg(binding.actorId)
+                + L" --mode " + CommandFileArg(binding.activeModeId));
+        }
+
+        if (binding.redlineEnabled || !binding.redlineShow.empty() || !binding.redlineColor.empty()) {
+            std::wstring redlineCommand = L"actor animation redline --id " + CommandFileArg(binding.actorId);
+            if (!binding.redlineShow.empty()) {
+                redlineCommand += L" --show " + CommandFileArg(binding.redlineShow);
+            }
+            if (!binding.redlineColor.empty()) {
+                redlineCommand += L" --color " + CommandFileArg(binding.redlineColor);
+            }
+            redlineCommand += binding.redlineEnabled ? L" --on" : L" --off";
+            commands.push_back(redlineCommand);
+        }
+    }
+
     return commands;
 }
 
@@ -6407,6 +9011,13 @@ bool ExecuteBgeExportCommand(const std::vector<std::wstring>& tokens, std::wstri
         return false;
     }
 
+    std::filesystem::path spriteReplayProofPath = packageDir / (Narrow(exportName) + ".sprite-replay-proof.txt");
+    std::wstring spriteReplayProofText = BuildSpriteReplayDeterminismProofText();
+    if (!WriteUtf8TextFile(spriteReplayProofPath, spriteReplayProofText, errorText)) {
+        statusText = errorText;
+        return false;
+    }
+
     if (!EmbedUtf8TextResourceInExecutable(exportedExe, kBgeEmbeddedGameScriptResourceName, scriptText, errorText)) {
         statusText = errorText;
         return false;
@@ -6432,6 +9043,7 @@ bool ExecuteBgeExportCommand(const std::vector<std::wstring>& tokens, std::wstri
         + L"executable=" + exportedExe.filename().wstring() + L"\r\n"
         + L"commands=" + scriptPath.filename().wstring() + L"\r\n"
         + L"features=" + featureLedgerPath.filename().wstring() + L"\r\n"
+        + L"sprite-replay-proof=" + spriteReplayProofPath.filename().wstring() + L"\r\n"
         + L"embedded-commands=" + std::wstring(kBgeEmbeddedGameScriptResourceName) + L"\r\n"
         + L"embedded-features=" + std::wstring(kBgeEmbeddedFeatureLedgerResourceName) + L"\r\n"
         + L"launch=" + launcherPath.filename().wstring() + L"\r\n";
@@ -6440,7 +9052,7 @@ bool ExecuteBgeExportCommand(const std::vector<std::wstring>& tokens, std::wstri
         return false;
     }
 
-    statusText = L"Exported " + exportName + L" " + featureVersion + L" executable package: " + exportedExe.wstring();
+    statusText = L"Exported " + exportName + L" " + featureVersion + L" executable package: " + exportedExe.wstring() + L" | sprite replay determinism proof recorded";
     LogRendererMessage("[BgeExport] executable package=\"" + Narrow(packageDir.wstring()) + "\" name=\"" + Narrow(exportName) + "\" version=\"" + Narrow(featureVersion) + "\" commands=" + std::to_string(commands.size()));
     return true;
 }
@@ -6679,6 +9291,8 @@ void LogRuntimeSceneState()
     }
 }
 
+#include "../include/BgeFuzzballHost.inl"
+
 void ApplyBallStateToRenderer()
 {
     bool animationRunning = false;
@@ -6686,17 +9300,149 @@ void ApplyBallStateToRenderer()
     bool objectSelectionActive = false;
     std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT> objectSlots;
     std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT> ghostSlots{};
+    std::vector<BgeSpriteSheetState> spriteSheets;
+    std::vector<BgeAnimationSequenceState> spriteSequences;
+    std::vector<BgeActorAnimationBindingState> spriteBindings;
 
     {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
         PersistActiveObjectGroupLocked();
-        animationRunning = g_ballAnimationRunning;
+        animationRunning = g_ballAnimationRunning || g_steppingFrame;
         selectedSlot = g_selectedObjectSlot;
         objectSelectionActive = g_objectSelectionActive;
+        // The legacy arrow projects .35 seconds, far beyond the slow-motion demo.
+        if (FuzzHost::settings.group == g_activeObjectGroupIndex && FuzzHost::eligible()
+            && (FuzzHost::settings.demo || FuzzHost::settings.debug)) objectSelectionActive = false;
         objectSlots = g_objectSlots;
         BgeUpdateCollisionFlags(objectSlots);
+        spriteSheets = g_spriteSheetAnimatorState.sheets;
+        spriteSequences = g_spriteSheetAnimatorState.sequences;
+        spriteBindings = g_spriteSheetAnimatorState.actorBindings;
         if (g_ghostOverlayEnabled && g_ghostObjectGroupIndex >= 0 && g_ghostObjectGroupIndex < static_cast<int>(g_objectGroups.size()) && g_ghostObjectGroupIndex != g_activeObjectGroupIndex) {
             ghostSlots = g_objectGroups[static_cast<size_t>(g_ghostObjectGroupIndex)].slots;
+        }
+    }
+
+    // Sprite animator alpha compositing render policy:
+    // apply per-sheet alpha rules to the outgoing draw state before the
+    // renderer consumes slot colours/alpha. This keeps transparent
+    // backgrounds from polluting the scene even before textured sprite
+    // upload lands.
+    if (!spriteSheets.empty() && !spriteBindings.empty()) {
+        for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
+            objectSlots[index].spriteEnabled = false;
+            objectSlots[index].spriteImagePath.clear();
+            objectSlots[index].spriteU0 = 0.0f;
+            objectSlots[index].spriteV0 = 0.0f;
+            objectSlots[index].spriteU1 = 1.0f;
+            objectSlots[index].spriteV1 = 1.0f;
+        }
+
+        auto findSequenceById = [&spriteSequences](const std::wstring& id) -> const BgeAnimationSequenceState* {
+            std::wstring requested = LowerArg(id);
+            for (const auto& sequence : spriteSequences) {
+                if (LowerArg(sequence.id) == requested) {
+                    return &sequence;
+                }
+            }
+            return nullptr;
+        };
+
+        auto applySpriteFrameToRunnerLikeSlots = [&objectSlots](const BgeSpriteSheetState& sheet, const BgeActorAnimationBindingState& binding) {
+            if (sheet.imagePath.empty() || sheet.columns <= 0 || sheet.rows <= 0 || sheet.totalFrames <= 0) {
+                return;
+            }
+
+            int frameIndex = binding.globalFrameIndex;
+            frameIndex = (std::max)(0, (std::min)(sheet.totalFrames - 1, frameIndex));
+            int frameColumn = frameIndex % sheet.columns;
+            int frameRow = frameIndex / sheet.columns;
+            frameRow = (std::max)(0, (std::min)(sheet.rows - 1, frameRow));
+
+            float u0 = static_cast<float>(frameColumn) / static_cast<float>(sheet.columns);
+            float v0 = static_cast<float>(frameRow) / static_cast<float>(sheet.rows);
+            float u1 = static_cast<float>(frameColumn + 1) / static_cast<float>(sheet.columns);
+            float v1 = static_cast<float>(frameRow + 1) / static_cast<float>(sheet.rows);
+
+            for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
+                BgeObjectSlotState& slot = objectSlots[index];
+                if (!slot.visible || slot.isDeleted) {
+                    continue;
+                }
+                bool runnerLike = slot.kind == BgeObjectKind::Runner || slot.kind == BgeObjectKind::Quipu ||
+                    slot.shape == BgeObjectShape::Runner || slot.shape == BgeObjectShape::Quipu;
+                if (!runnerLike) {
+                    continue;
+                }
+                slot.spriteEnabled = true;
+                slot.spriteImagePath = sheet.imagePath;
+                slot.spriteU0 = u0;
+                slot.spriteV0 = v0;
+                slot.spriteU1 = u1;
+                slot.spriteV1 = v1;
+            }
+        };
+
+        auto findSheetById = [&spriteSheets](const std::wstring& id) -> const BgeSpriteSheetState* {
+            std::wstring requested = LowerArg(id);
+            for (const auto& sheet : spriteSheets) {
+                if (LowerArg(sheet.id) == requested) {
+                    return &sheet;
+                }
+            }
+            return nullptr;
+        };
+
+        auto applyAlphaPolicy = [](BgeObjectSlotState& slot, const BgeSpriteSheetState& sheet) {
+            float alpha = slot.colorA;
+            if (!sheet.preserveAlpha || !sheet.transparentBackground) {
+                alpha = 1.0f;
+            }
+            if (sheet.alphaCutoff > 0.0f && alpha < sheet.alphaCutoff) {
+                alpha = 0.0f;
+            }
+            alpha = ClampFloat(alpha, 0.0f, 1.0f);
+
+            // If source is premultiplied but renderer path expects straight
+            // alpha vertex colours, un-premultiply so edge colours stay clean.
+            if (sheet.premultipliedAlpha && alpha > 0.0001f && alpha < 1.0f) {
+                slot.colorR = ClampFloat(slot.colorR / alpha, 0.0f, 1.0f);
+                slot.colorG = ClampFloat(slot.colorG / alpha, 0.0f, 1.0f);
+                slot.colorB = ClampFloat(slot.colorB / alpha, 0.0f, 1.0f);
+            }
+            slot.colorA = alpha;
+        };
+
+        auto applySheetPolicyToRunnerLikeSlots = [&objectSlots, &ghostSlots, &applyAlphaPolicy](const BgeSpriteSheetState& sheet) {
+            for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
+                BgeObjectSlotState& slot = objectSlots[index];
+                if (!slot.visible || slot.isDeleted) {
+                    continue;
+                }
+                bool runnerLike = slot.kind == BgeObjectKind::Runner || slot.kind == BgeObjectKind::Quipu ||
+                    slot.shape == BgeObjectShape::Runner || slot.shape == BgeObjectShape::Quipu;
+                if (!runnerLike) {
+                    continue;
+                }
+                applyAlphaPolicy(slot, sheet);
+                applyAlphaPolicy(ghostSlots[index], sheet);
+            }
+        };
+
+        for (const auto& binding : spriteBindings) {
+            if (binding.currentSequenceId.empty()) {
+                continue;
+            }
+            const BgeAnimationSequenceState* sequence = findSequenceById(binding.currentSequenceId);
+            if (!sequence) {
+                continue;
+            }
+            const BgeSpriteSheetState* sheet = findSheetById(sequence->sheetId);
+            if (!sheet) {
+                continue;
+            }
+            applySheetPolicyToRunnerLikeSlots(*sheet);
+            applySpriteFrameToRunnerLikeSlots(*sheet, binding);
         }
     }
 
@@ -6740,6 +9486,23 @@ void ApplyBallStateToRenderer()
         g_directX12Renderer->SetAnimationRunning(animationRunning);
     }
 
+    // Forward module-emitted 2D scene geometry (paths, trail dots) to the
+    // active renderers on the game-loop thread, mirroring slot/overlay sync.
+    {
+        std::vector<BgeColorVertex> sceneGeometry;
+        {
+            std::lock_guard<std::mutex> lock(g_sceneGeometryMutex);
+            sceneGeometry = g_sceneGeometry;
+        }
+        FuzzHost::draw(sceneGeometry);
+        if (g_directX11Renderer) {
+            g_directX11Renderer->SetSceneGeometry(sceneGeometry);
+        }
+        if (g_directX12Renderer) {
+            g_directX12Renderer->SetSceneGeometry(sceneGeometry);
+        }
+    }
+
     BgeTitleScreenState titleScreen;
     BgeScoreboardState scoreboard;
     std::vector<BgeCounterState> counters;
@@ -6756,15 +9519,12 @@ void ApplyBallStateToRenderer()
     std::vector<BgeSceneOverlayText> overlays = BuildScoreboardOverlays(scoreboard, counters, viewport);
     std::vector<BgeSceneOverlayText> titleOverlays = BuildTitleScreenOverlays(titleScreen, viewport);
     overlays.insert(overlays.end(), titleOverlays.begin(), titleOverlays.end());
+    FuzzHost::caption(overlays, viewport);
     ApplySceneOverlayTextToRenderer(overlays);
 }
 
 void LoadBackgroundOnActiveRenderer(const std::wstring& path)
 {
-    if (path.empty()) {
-        return;
-    }
-
     bool loaded = false;
     std::wstring error;
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
@@ -6802,6 +9562,7 @@ void InitializeSelectedRenderer(HWND hWnd)
             return;
         }
         ApplyBallStateToRenderer();
+        AttachDearImGuiToActiveRenderer();
         LogRendererMessage("[DirectX12BouncingBallRenderer] initialized");
         return;
     }
@@ -6813,6 +9574,7 @@ void InitializeSelectedRenderer(HWND hWnd)
         return;
     }
     ApplyBallStateToRenderer();
+    AttachDearImGuiToActiveRenderer();
     LogRendererMessage("[DirectX11BouncingBallRenderer] initialized");
 }
 
@@ -6837,7 +9599,7 @@ void ResizeActiveRenderer()
 void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT>& objectSlots)
 {
     std::lock_guard<std::mutex> lock(ballConfigMutex);
-    if (!g_ballAnimationRunning) {
+    if (!g_ballAnimationRunning && !g_steppingFrame) {
         return;
     }
 
@@ -6848,10 +9610,15 @@ void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT
 
 void TickActiveRenderer(double deltaMilliseconds)
 {
+    // trigger: bge.physics.fuzzball.owner
+    const bool simulated = FuzzHost::tick(deltaMilliseconds, g_steppingFrame);
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
         if (g_directX12Renderer) {
-            g_directX12Renderer->Tick(deltaMilliseconds);
-            SyncObjectSlotsFromRenderer(g_directX12Renderer->ObjectSlotStates());
+            if (!simulated) {
+                g_directX12Renderer->Tick(deltaMilliseconds);
+                SyncObjectSlotsFromRenderer(g_directX12Renderer->ObjectSlotStates());
+            }
+            BgeActiveGameModule activeGame = CurrentActiveGameModule();
             bool overlayActive = false;
             {
                 std::lock_guard<std::mutex> lock(ballConfigMutex);
@@ -6862,42 +9629,52 @@ void TickActiveRenderer(double deltaMilliseconds)
             // true (e.g. projectiles in flight), which froze ship rotation
             // until bullets expired (perceived as "ship only turns when I
             // thrust"). Bitwise OR forces all ticks to run.
-            bool asteroidDirty = TickAsteroidGameMode(deltaMilliseconds);
-            bool projectileDirty = TickBgeProjectiles(deltaMilliseconds);
-            bool ufoDirty = TickBgeUfo(deltaMilliseconds);
-            bool shipDirty = TickBgeVectorShip(deltaMilliseconds);
-            if (asteroidDirty | projectileDirty | ufoDirty | shipDirty | overlayActive) {
+            bool asteroidDirty = activeGame == BgeActiveGameModule::Asteroid ? TickAsteroidGameMode(deltaMilliseconds) : false;
+            bool intiDirty = activeGame == BgeActiveGameModule::Inti ? TickIntiGameMode(deltaMilliseconds) : false;
+            bool runComponentTicks = activeGame == BgeActiveGameModule::None;
+            bool projectileDirty = runComponentTicks ? TickBgeProjectiles(deltaMilliseconds) : false;
+            bool ufoDirty = runComponentTicks ? TickBgeUfo(deltaMilliseconds) : false;
+            bool shipDirty = runComponentTicks ? TickBgeVectorShip(deltaMilliseconds) : false;
+            bool spriteAnimatorDirty = TickBgeSpriteSheetAnimator(deltaMilliseconds);
+            if (simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
                 ApplyBallStateToRenderer();
             }
         }
         return;
     }
     if (g_directX11Renderer) {
-        g_directX11Renderer->Tick(deltaMilliseconds);
-        SyncObjectSlotsFromRenderer(g_directX11Renderer->ObjectSlotStates());
+        if (!simulated) {
+            g_directX11Renderer->Tick(deltaMilliseconds);
+            SyncObjectSlotsFromRenderer(g_directX11Renderer->ObjectSlotStates());
+        }
+        BgeActiveGameModule activeGame = CurrentActiveGameModule();
         bool overlayActive = false;
         {
             std::lock_guard<std::mutex> lock(ballConfigMutex);
             overlayActive = g_titleScreenActive || g_scoreboardActive;
         }
         // See DX12 branch above for the short-circuit explanation.
-        bool asteroidDirty = TickAsteroidGameMode(deltaMilliseconds);
-        bool projectileDirty = TickBgeProjectiles(deltaMilliseconds);
-        bool ufoDirty = TickBgeUfo(deltaMilliseconds);
-        bool shipDirty = TickBgeVectorShip(deltaMilliseconds);
-        if (asteroidDirty | projectileDirty | ufoDirty | shipDirty | overlayActive) {
+        bool asteroidDirty = activeGame == BgeActiveGameModule::Asteroid ? TickAsteroidGameMode(deltaMilliseconds) : false;
+        bool intiDirty = activeGame == BgeActiveGameModule::Inti ? TickIntiGameMode(deltaMilliseconds) : false;
+        bool runComponentTicks = activeGame == BgeActiveGameModule::None;
+        bool projectileDirty = runComponentTicks ? TickBgeProjectiles(deltaMilliseconds) : false;
+        bool ufoDirty = runComponentTicks ? TickBgeUfo(deltaMilliseconds) : false;
+        bool shipDirty = runComponentTicks ? TickBgeVectorShip(deltaMilliseconds) : false;
+        bool spriteAnimatorDirty = TickBgeSpriteSheetAnimator(deltaMilliseconds);
+        if (simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
             ApplyBallStateToRenderer();
         }
     }
 }
 
-void RenderActiveRenderer()
+void RenderActiveRenderer(const BgeMeshPreview* preview)
 {
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
-        if (g_directX12Renderer) g_directX12Renderer->Render();
-        return;
+        if (g_directX12Renderer) g_directX12Renderer->Render(preview);
+    } else if (g_directX11Renderer) {
+        g_directX11Renderer->Render(preview);
     }
-    if (g_directX11Renderer) g_directX11Renderer->Render();
+    if (g_dearImGuiAdapter) g_dearImGuiAdapter->PublishSubmittedActions();
 }
 
 float ReadFloatControl(HWND control, float fallback)
@@ -7039,10 +9816,13 @@ void ProcessPendingRendererCommands()
     if (switchRequested) {
         InitializeSelectedRenderer(g_hWnd);
     }
+    if (g_dearImGuiAttachRequested.exchange(false) && !switchRequested) {
+        AttachDearImGuiToActiveRenderer();
+    }
     if (stateDirty || switchRequested) {
         ApplyBallStateToRenderer();
     }
-    if ((backgroundImageDirty || switchRequested) && !backgroundImagePath.empty()) {
+    if (backgroundImageDirty || switchRequested) {
         LoadBackgroundOnActiveRenderer(backgroundImagePath);
     }
     if (resizeRequested) {
@@ -7130,6 +9910,9 @@ std::wstring JoinCommandTokens(const std::vector<std::wstring>& tokens, size_t f
     }
     return result;
 }
+
+#include <tuple>
+#include "../include/BgeStudio.inl"
 
 void SetCommandStatus(const std::wstring& statusText)
 {
@@ -7305,9 +10088,183 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
     };
 
     if (command == L"help" || command == L"?") {
-        statusText = L"plugin import/import-set | player-ship create | projectile create | ufo create | counter define/set | scoreboard create | title-screen create | export executable | inspect commands | mapping";
+        statusText = L"fuzzball on/off/demo/debug/cell/wall/status | ui-spike dear-imgui show|hide|status | resolution status/set/next/prev | author start/group/tool/save | inti title | asteroid game | plugin import/import-set | player-ship create | projectile create | ufo create | counter define/set | scoreboard create | title-screen create | sprite-sheet create|template|catalog|window | animation-sequence create | actor animation bind | export executable | inspect commands | mapping";
         logCommand("help");
         return true;
+    }
+
+    if (command == L"opnode" && tokens.size() >= 3) {
+        OpNode::Arguments args;
+        for (size_t i = 3; i < tokens.size(); ++i) args.push_back(Narrow(tokens[i]));
+        auto result = BgeRoleNodes().Dispatch(Narrow(tokens[1]), Narrow(tokens[2]), args);
+        statusText = WidenUtf8(result.message);
+        if (g_studioVisible && tokens[1] == L"studio") Studio::Hint(statusText);
+        LogRendererMessage("[BgeOpNode] " + std::string(result.ok ? "ok " : "failed ") + result.message);
+        return result.ok;
+    }
+
+    if (command == L"scene" && tokens.size() == 2 && LowerArg(tokens[1]) == L"status" && CurrentProcessOwnsGameLoop()) {
+        LogRuntimeSceneState();
+        statusText = L"Scene state logged";
+        return true;
+    }
+
+    if (command == L"fuzzball") {
+        bool ok = FuzzHost::command(tokens, statusText);
+        logCommand(Narrow(statusText));
+        return ok;
+    }
+
+    if (command == L"resolution" || command == L"render-resolution") {
+        if (!CurrentProcessOwnsGameLoop()) {
+            statusText = L"Resolution commands run in bge.game-loop";
+            return false;
+        }
+        std::wstring action = tokens.size() > 1 ? LowerArg(tokens[1]) : L"status";
+        if (action == L"status") {
+            statusText = L"Render resolution: " + CurrentGameClientResolutionText();
+            logCommand("resolution-status");
+            return true;
+        }
+        if (action == L"next" || action == L"up" || action == L"increase") {
+            bool ok = StepGameClientResolution(1, statusText);
+            logCommand(ok ? "resolution-next" : "resolution-next failed");
+            return ok;
+        }
+        if (action == L"prev" || action == L"previous" || action == L"down" || action == L"decrease") {
+            bool ok = StepGameClientResolution(-1, statusText);
+            logCommand(ok ? "resolution-prev" : "resolution-prev failed");
+            return ok;
+        }
+        std::size_t valueIndex = action == L"set" ? 2 : 1;
+        int width = 0;
+        int height = 0;
+        if (tokens.size() > valueIndex + 1 && TryParseIntArg(tokens[valueIndex], width) && TryParseIntArg(tokens[valueIndex + 1], height)) {
+            bool ok = SetGameClientResolution(width, height, statusText);
+            logCommand(ok ? "resolution-set" : "resolution-set failed");
+            return ok;
+        }
+        statusText = L"Use: resolution status|set <width> <height>|next|prev";
+        logCommand("resolution-failed");
+        return false;
+    }
+
+
+    if (command == L"ui-theme") {
+        if (tokens.size() != 2) { statusText = L"ui-theme default|clover|window|sheen|frosted"; return false; }
+        auto theme = g_uiThemeManager->Snapshot();
+        theme.overrideOverlay = true;
+        const auto style = LowerArg(tokens[1]);
+        if (style == L"default") theme.overrideOverlay = false;
+        else if (style == L"clover") theme.overlay = BgeGlassOverlayStyle::CloverFourLeaf;
+        else if (style == L"window") theme.overlay = BgeGlassOverlayStyle::WindowFourPane;
+        else if (style == L"sheen") theme.overlay = BgeGlassOverlayStyle::SpecularSheen;
+        else if (style == L"frosted") theme.overlay = BgeGlassOverlayStyle::FrostedDiffuse;
+        else { statusText = L"Unknown UI theme"; return false; }
+        g_uiThemeManager->Set(theme);
+        statusText = L"Shared UI theme updated";
+        logCommand("ui-theme-ok"); return true;
+    }
+    if (command == L"ui-panel") {
+        if (tokens.size() != 2 || LowerArg(tokens[1]) != L"show" || !g_dearImGuiAdapter) {
+            statusText = L"Show the UI first, then use ui-panel show"; return false;
+        }
+        if (!g_uiSecondaryWindow) {
+            g_uiSecondaryWindow = BgeUiWindowMgr::CreateWorkbench();
+            g_uiSecondaryWindow->SetTitle("BGE Shared Controls");
+            g_uiSecondaryWindow->SetTheme(g_uiThemeManager);
+        }
+        g_dearImGuiAdapter->AddWindowManager(g_uiSecondaryWindow);
+        statusText = L"Shared controls panel shown"; logCommand("ui-panel-ok"); return true;
+    }
+    if (command == L"ui-action") {
+        if (!CurrentProcessOwnsGameLoop() || tokens.size() < 3) {
+            statusText = L"ui-action run|enable|disable|remove <id> | move <id> <group> | bind <id> <command...> (game-loop only)";
+            return false;
+        }
+        const auto verb = LowerArg(tokens[1]);
+        const auto id = Narrow(tokens[2]);
+        bool ok = false;
+        if (verb == L"run") {
+            static thread_local int depth = 0;
+            if (depth >= 16) { statusText = L"UI action recursion limit"; return false; }
+            struct DepthGuard { int& value; DepthGuard(int& v) : value(v) { ++value; } ~DepthGuard() { --value; } } guard(depth);
+            const auto result = g_uiWindowManager->Activate(id, [&](const BgeUiActionViewModel& action) {
+                if (action.target != "local") {
+                    statusText = L"Action unavailable for local execution";
+                    return BgeUiActionResult{BgeUiActionState::Failed, Narrow(statusText)};
+                }
+                const bool completed = ExecuteCommandText(std::wstring(action.command.begin(), action.command.end()), statusText);
+                return BgeUiActionResult{completed ? BgeUiActionState::Succeeded : BgeUiActionState::Failed, Narrow(statusText)};
+            });
+            if (result.state == BgeUiActionState::Rejected) statusText = L"Action missing or disabled";
+            ok = result;
+        } else if (verb == L"enable" || verb == L"disable") {
+            ok = g_uiWindowManager->SetEnabled(id, verb == L"enable");
+        } else if (verb == L"remove") {
+            ok = g_uiWindowManager->Remove(id);
+        } else if (verb == L"move" && tokens.size() == 4) {
+            ok = g_uiWindowManager->Move(id, Narrow(tokens[3]));
+        } else if (verb == L"bind" && tokens.size() >= 4) {
+            std::wstring binding;
+            std::wistringstream input(commandText);
+            std::wstring prefix, operation, identity;
+            input >> prefix >> operation >> identity;
+            std::getline(input >> std::ws, binding);
+            ok = g_uiWindowManager->Rebind(id, Narrow(binding), "local");
+        }
+        if (verb != L"run") statusText = ok ? L"UI action updated" : L"UI action update rejected";
+        logCommand(ok ? "ui-action-ok" : "ui-action-failed");
+        return ok;
+    }
+
+    if (command == L"ui-spike") {
+        if (!CurrentProcessOwnsGameLoop() || g_playerRuntimeMode) {
+            statusText = L"Command UI spikes run in the non-player bge.game-loop";
+            return false;
+        }
+        std::wstring targetToolkit = tokens.size() > 1 ? LowerArg(tokens[1]) : L"dear-imgui";
+        std::wstring action = tokens.size() > 2 ? LowerArg(tokens[2]) : L"show";
+        if (targetToolkit != L"dear-imgui") {
+            statusText = L"Supported command-ui toolkit: dear-imgui";
+            return false;
+        }
+        if (!g_dearImGuiAdapter) {
+            statusText = L"Command UI initialization failed";
+            return false;
+        }
+        if (action == L"show") {
+            g_dearImGuiAttachRequested = true;
+            g_dearImGuiAdapter->SetVisible(true);
+            ClearBgeVectorShipInputState();
+            const std::string rendererName = g_rendererApi.load() == BgeRendererApi::DirectX12 ? "directx12" : "directx11";
+            LogRendererMessage("[BgeCommandUi] bge.event.command-ui.spike shown renderer=" + rendererName);
+            statusText = L"Dear ImGui command UI spike shown";
+            logCommand("ui-spike-show");
+            return true;
+        }
+        if (action == L"hide") {
+            g_dearImGuiAdapter->SetVisible(false);
+            ClearBgeVectorShipInputState();
+            LogRendererMessage("[BgeCommandUi] bge.event.command-ui.spike hidden reason=command");
+            statusText = L"Dear ImGui command UI spike hidden";
+            logCommand("ui-spike-hide");
+            return true;
+        }
+        if (action == L"status") {
+            const bool visible = g_dearImGuiAdapter && g_dearImGuiAdapter->IsVisible();
+            statusText = visible ? L"Dear ImGui command UI spike is visible" : L"Dear ImGui command UI spike is hidden";
+            logCommand("ui-spike-status");
+            return true;
+        }
+        statusText = L"ui-spike dear-imgui show|hide|status";
+        return false;
+    }
+
+    if (command == L"author") {
+        bool ok = ExecuteBgeAuthorCommand(tokens, statusText);
+        logCommand(ok ? "author" : "author failed");
+        return ok;
     }
 
     if (command == L"plugin" || command == L"capability") {
@@ -7395,8 +10352,52 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         return ok;
     }
 
+    if (command == L"sprite-sheet") {
+        bool ok = ExecuteBgeSpriteSheetCommand(tokens, statusText);
+        logCommand(ok ? "sprite-sheet" : "sprite-sheet failed");
+        return ok;
+    }
+
+    if (command == L"animation-sequence") {
+        bool ok = ExecuteBgeAnimationSequenceCommand(tokens, statusText);
+        logCommand(ok ? "animation-sequence" : "animation-sequence failed");
+        return ok;
+    }
+
+    if (command == L"animation-profile") {
+        bool ok = ExecuteBgeAnimationProfileCommand(tokens, statusText);
+        logCommand(ok ? "animation-profile" : "animation-profile failed");
+        return ok;
+    }
+
+    if (command == L"actor") {
+        bool ok = ExecuteBgeActorAnimationCommand(tokens, statusText);
+        logCommand(ok ? "actor-animation" : "actor-animation failed");
+        return ok;
+    }
+
+    if (command == L"inti" || command == L"inti-runners" || command == L"intirunners") {
+        if (!CurrentProcessOwnsGameLoop()) {
+            statusText = L"Inti Runners commands run in bge.game-loop";
+            return false;
+        }
+        bool ok = ExecuteIntiGameModuleCommand(tokens, statusText);
+        logCommand(ok ? "inti-runners" : "inti-runners failed");
+        return ok;
+    }
+
     if (command == L"game" && tokens.size() >= 2) {
         std::wstring subcommand = LowerArg(tokens[1]);
+        if (subcommand == L"inti" || subcommand == L"inti-runners" || subcommand == L"intirunners") {
+            if (!CurrentProcessOwnsGameLoop()) {
+                statusText = L"Inti Runners commands run in bge.game-loop";
+                return false;
+            }
+            std::vector<std::wstring> routedTokens(tokens.begin() + 1, tokens.end());
+            bool ok = ExecuteIntiGameModuleCommand(routedTokens, statusText);
+            logCommand(ok ? "game-inti" : "game-inti failed");
+            return ok;
+        }
         if (subcommand == L"define" || subcommand == L"start" || subcommand == L"status") {
             if (subcommand == L"define") {
                 std::wstring value;
@@ -7453,7 +10454,7 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
             CycleEditMode(-1);
         }
         else if (!SetEditModeFromText(modeArg)) {
-            statusText = L"Use: mode translate|resize|rotate";
+            statusText = L"Use: mode translate|resize|rotate|resolution";
             return false;
         }
         logCommand("mode=" + Narrow(EditModeName(g_editMode)));
@@ -8285,6 +11286,49 @@ void LoadBackgroundFromDialog()
     }
 }
 
+void SetVectorDragLimit(float maxMagnitude, float angleCenterRadians, float angleHalfWidthRadians)
+{
+    // Engine-neutral: store the bound for the interactive vector drag. Lock-free
+    // so a module may call this from inside its own object-mutex scope without
+    // deadlocking against ballConfigMutex.
+    g_vectorDragMaxMagnitude.store(maxMagnitude);
+    g_vectorDragAngleCenter.store(angleCenterRadians);
+    g_vectorDragAngleHalfWidth.store(angleHalfWidthRadians);
+    g_vectorDragConeActive.store(angleHalfWidthRadians > 0.0f);
+}
+
+void ClampVectorDragLocked(float& velocityX, float& velocityY)
+{
+    // Magnitude cap: limit how hard the arrow can be pulled.
+    const float maxMagnitude = g_vectorDragMaxMagnitude.load();
+    if (maxMagnitude > 0.0f) {
+        float magnitude = std::sqrt(velocityX * velocityX + velocityY * velocityY);
+        if (magnitude > maxMagnitude && magnitude > 1.0e-4f) {
+            float scale = maxMagnitude / magnitude;
+            velocityX *= scale;
+            velocityY *= scale;
+        }
+    }
+    // Angle-of-attack cap: fold the pull into a cone around a center heading.
+    if (g_vectorDragConeActive.load()) {
+        const float halfWidth = g_vectorDragAngleHalfWidth.load();
+        if (halfWidth > 0.0f && halfWidth < 3.14159265f) {
+            float magnitude = std::sqrt(velocityX * velocityX + velocityY * velocityY);
+            if (magnitude > 1.0e-3f) {
+                const float center = g_vectorDragAngleCenter.load();
+                float angle = std::atan2(velocityY, velocityX);
+                float delta = angle - center;
+                while (delta > 3.14159265f) { delta -= 6.28318531f; }
+                while (delta < -3.14159265f) { delta += 6.28318531f; }
+                if (delta > halfWidth) { angle = center + halfWidth; }
+                else if (delta < -halfWidth) { angle = center - halfWidth; }
+                velocityX = std::cos(angle) * magnitude;
+                velocityY = std::sin(angle) * magnitude;
+            }
+        }
+    }
+}
+
 bool TryStartVectorDrag(int x, int y)
 {
     if (!CurrentProcessOwnsGameLoop()) {
@@ -8301,7 +11345,12 @@ bool TryStartVectorDrag(int x, int y)
     float tipY = slot.y + slot.velocityY * 0.35f;
     float dx = static_cast<float>(x) - tipX;
     float dy = static_cast<float>(y) - tipY;
-    if (dx * dx + dy * dy > 24.0f * 24.0f) {
+    bool nearTip = (dx * dx + dy * dy <= 24.0f * 24.0f);
+    // Game-pull mode (a module set an arrow cone): a click anywhere in the play
+    // area starts the pull, snapping the vector toward the mouse so "you are in
+    // the game" immediately. Controller authoring (no cone) keeps the precise
+    // grab-the-tip behavior.
+    if (!nearTip && !g_vectorDragConeActive.load()) {
         return false;
     }
 
@@ -8362,6 +11411,7 @@ void UpdateVectorDrag(int x, int y)
         BgeObjectSlotState& slot = g_objectSlots[g_selectedObjectSlot];
         velocityX = (static_cast<float>(x) - slot.x) / 0.35f;
         velocityY = (static_cast<float>(y) - slot.y) / 0.35f;
+        ClampVectorDragLocked(velocityX, velocityY);
         slot.velocityX = velocityX;
         slot.velocityY = velocityY;
         g_ballVelocityX = velocityX;
@@ -8562,32 +11612,13 @@ bool StepAnimationOneTick(std::wstring& statusText)
         }
 
         g_keyboardFocus = BgeKeyboardFocus::Animation;
-        g_ballAnimationRunning = true;
-        g_rendererStateDirty = true;
+        if (g_pendingSteps >= 120) {
+            statusText = L"Animation step queue full";
+            return false;
+        }
+        ++g_pendingSteps;
     }
-
-    {
-        std::lock_guard<std::mutex> renderLock(gameLoopMutex);
-        ProcessPendingRendererCommands();
-        TickActiveRenderer(BGE_ANIMATION_STEP_MILLISECONDS);
-        RenderActiveRenderer();
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        g_ballAnimationRunning = false;
-        g_rendererStateDirty = true;
-    }
-
-    {
-        std::lock_guard<std::mutex> renderLock(gameLoopMutex);
-        ProcessPendingRendererCommands();
-        RenderActiveRenderer();
-    }
-
-    SyncBallControls();
-    LogRendererMessage("[BouncingBallControls] step-animation ticks=1");
-    statusText = L"Animation stepped one tick";
+    statusText = L"Animation step queued";
     return true;
 }
 
@@ -8673,6 +11704,14 @@ bool CloseWindowFromEscape(HWND sourceWindow)
 
 bool HandleEscapeKey(HWND sourceWindow)
 {
+    if (g_dearImGuiAdapter && g_dearImGuiAdapter->IsVisible()) {
+        g_dearImGuiAdapter->SetVisible(false);
+        ClearBgeVectorShipInputState();
+        SetCommandStatus(L"Dear ImGui command UI spike hidden");
+        LogRendererMessage("[BgeCommandUi] bge.event.command-ui.spike hidden reason=escape");
+        return true;
+    }
+
     HWND targetWindow = sourceWindow ? GetAncestor(sourceWindow, GA_ROOT) : g_hWnd;
     if (!targetWindow) {
         targetWindow = g_hWnd;
@@ -8736,6 +11775,29 @@ bool HandleRendererKeyDown(WPARAM key)
 
     if (key == VK_ESCAPE) {
         HandleEscapeKey(g_hWnd);
+        return true;
+    }
+
+    if (g_editMode == BgeEditMode::Resolution) {
+        if (key == L'W' || key == L'D') {
+            std::wstring statusText;
+            StepGameClientResolution(1, statusText);
+            SetCommandStatus(statusText);
+            return true;
+        }
+        if (key == L'A' || key == L'S') {
+            std::wstring statusText;
+            StepGameClientResolution(-1, statusText);
+            SetCommandStatus(statusText);
+            return true;
+        }
+    }
+
+    BgeActiveGameModule activeGame = CurrentActiveGameModule();
+    if (activeGame == BgeActiveGameModule::Inti) {
+        return HandleIntiGameKeyDown(key);
+    }
+    if (activeGame == BgeActiveGameModule::Asteroid && HandleAsteroidGameKeyDown(key)) {
         return true;
     }
 
@@ -9124,7 +12186,7 @@ std::wstring MappingWindowText()
     text << L"  When object 1 is selected: A/D or Left/Right rotate, W/Up thrust, S/Down reverse, Space fires, H hyperspace, P pauses/resumes\r\n";
     text << L"  Bullets split large asteroids into smaller asteroids; edge policy switches to wrap\r\n\r\n";
     text << L"Plugin registry\r\n";
-    text << L"  Worker command: plugin list | plugin import <plugin-id> | plugin import-set asteroids | plugin explain <plugin-id> | plugin commands\r\n";
+    text << L"  Worker command: plugin list | plugin import <plugin-id> | plugin import-set asteroids|inti-chasqui | plugin explain <plugin-id> | plugin commands\r\n";
     text << L"  Worker command: inspect commands\r\n";
     text << L"  Controller command: game-loop: plugin import bge.piece.vector-ship\r\n";
     text << L"  Vector ship piece: plugin import bge.piece.vector-ship, then player-ship create --id player_ship --shape vector-ship --lives lives --input-profile arrows-space --fire shot --hyperspace H\r\n";
@@ -9133,6 +12195,10 @@ std::wstring MappingWindowText()
     text << L"  Counter capability: counter define score 0 min 0 | counter set score 100 | counter add score 20\r\n";
     text << L"  Scoreboard piece: plugin import bge.piece.scoreboard, then scoreboard create --counters score|high-score|lives|wave --anchor top-left --format SCORE:{score}|HIGH:{high-score}|LIVES:{lives}|WAVE:{wave}\r\n";
     text << L"  Title screen piece: plugin import bge.piece.title-screen, then title-screen create --text ASTEROIDS --subtitle PRESS_ENTER --start Enter --next playing --blink\r\n";
+    text << L"  Sprite animator piece: plugin import bge.piece.sprite-sheet-animator, then sprite-sheet create --id chasqui_base --image <png> --columns 8 --rows 1 --frame-size 128x128, animation-sequence create --id tier0 --sheet chasqui_base --frames 0|1|2|3 --fps 8 --loop, actor animation bind --id courier --tier-counter tier --map 0:tier0|1:tier1|2:tier2\r\n";
+    text << L"  Sprite Manager window: sprite-sheet window (load sheets, organize by group/combo/version/perspective)\r\n";
+    text << L"  Template command: sprite-sheet template --name stick-figure --id runner_base --columns 8 --rows 1 --frame-size 128x128 --perspective side\r\n";
+    text << L"  Catalog command: sprite-sheet catalog add --sheet runner_base --group runner --combo base --version 1 --perspective side\r\n";
     text << L"  Current phase executes title-screen, scoreboard, vector-ship, projectile, and breakable-rock-field pieces and discovers the other piece signatures\r\n\r\n";
     text << L"Edge policy\r\n";
     text << L"  Worker command: edge bounce | edge wrap | edge clamp | edge status\r\n";
@@ -9466,6 +12532,560 @@ LRESULT CALLBACK AsteroidAlphaWndProc(HWND hWnd, UINT message, WPARAM wParam, LP
     return DefWindowProcW(hWnd, message, wParam, lParam);
 }
 
+bool RegisterSpriteSheetManagerWindowClass()
+{
+    WNDCLASSEXW existing{};
+    if (GetClassInfoExW(hInst, kBgeSpriteManagerWindowClass, &existing)) {
+        return true;
+    }
+
+    WNDCLASSEXW windowClass{};
+    windowClass.cbSize = sizeof(windowClass);
+    windowClass.style = CS_HREDRAW | CS_VREDRAW;
+    windowClass.lpfnWndProc = SpriteManagerWndProc;
+    windowClass.hInstance = hInst;
+    windowClass.hIcon = LoadIcon(hInst, MAKEINTRESOURCE(IDI_BASICGAMEENGINE));
+    windowClass.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    windowClass.lpszClassName = kBgeSpriteManagerWindowClass;
+    windowClass.hIconSm = LoadIcon(hInst, MAKEINTRESOURCE(IDI_SMALL));
+    return RegisterClassExW(&windowClass) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+void LayoutSpriteSheetManagerWindow(HWND hWnd)
+{
+    RECT client{};
+    GetClientRect(hWnd, &client);
+    int width = (std::max)(560, static_cast<int>(client.right - client.left));
+    int height = (std::max)(460, static_cast<int>(client.bottom - client.top));
+
+    if (g_spriteManagerStatus) SetWindowPos(g_spriteManagerStatus, nullptr, 16, 12, width - 32, 20, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g_spriteManagerList) SetWindowPos(g_spriteManagerList, nullptr, 16, 40, width - 32, 128, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    int top = 180;
+    int labelW = 72;
+    int editW = (width - 56 - labelW * 2) / 2;
+    int rightColX = 16 + labelW + editW + 24;
+
+    auto placePair = [&](HWND leftEdit, HWND rightEdit, int rowY, int rightWidth = -1) {
+        if (leftEdit) SetWindowPos(leftEdit, nullptr, 16 + labelW, rowY, editW, 24, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (rightEdit) SetWindowPos(rightEdit, nullptr, rightColX + labelW, rowY, rightWidth > 0 ? rightWidth : editW, 24, SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+
+    placePair(g_spriteIdEdit, g_spriteImageEdit, top, editW);
+    placePair(g_spriteColumnsEdit, g_spriteRowsEdit, top + 34);
+    placePair(g_spriteFrameWEdit, g_spriteFrameHEdit, top + 68);
+    placePair(g_spriteGroupEdit, g_spriteComboEdit, top + 102);
+    placePair(g_spriteVersionEdit, g_spritePerspectiveEdit, top + 136, editW);
+
+    int buttonY = top + 178;
+    if (g_spriteImportPluginButton) SetWindowPos(g_spriteImportPluginButton, nullptr, 16, buttonY, 108, 28, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g_spriteTemplateButton) SetWindowPos(g_spriteTemplateButton, nullptr, 132, buttonY, 104, 28, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g_spriteCreateButton) SetWindowPos(g_spriteCreateButton, nullptr, 244, buttonY, 104, 28, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g_spriteRegisterButton) SetWindowPos(g_spriteRegisterButton, nullptr, 356, buttonY, 128, 28, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (g_spriteRefreshButton) SetWindowPos(g_spriteRefreshButton, nullptr, 492, buttonY, 84, 28, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void RefreshSpriteSheetManagerWindow()
+{
+    if (!g_spriteManagerWindow || !IsWindow(g_spriteManagerWindow)) {
+        return;
+    }
+
+    std::vector<BgeSpriteSheetCatalogEntry> catalog;
+    size_t sheetCount = 0;
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        catalog = g_spriteSheetAnimatorState.catalogEntries;
+        sheetCount = g_spriteSheetAnimatorState.sheets.size();
+    }
+
+    if (g_spriteManagerList) {
+        SendMessageW(g_spriteManagerList, LB_RESETCONTENT, 0, 0);
+        for (const auto& entry : catalog) {
+            std::wstring line = entry.sheetId + L" | " + entry.groupName + L" / " + entry.comboName
+                + L" v" + std::to_wstring(entry.version) + L" | " + entry.perspective;
+            SendMessageW(g_spriteManagerList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(line.c_str()));
+        }
+    }
+    if (g_spriteManagerStatus) {
+        std::wstring status = L"Sprite sheets=" + std::to_wstring(sheetCount)
+            + L" | catalog=" + std::to_wstring(catalog.size())
+            + L" | organize with group/combo/version";
+        SetWindowTextW(g_spriteManagerStatus, status.c_str());
+    }
+}
+
+bool WriteStickFigureTemplateBmp(const std::wstring& path, int frameWidth, int frameHeight, int columns, int rows, const std::wstring& perspective)
+{
+    frameWidth = (std::max)(32, frameWidth);
+    frameHeight = (std::max)(32, frameHeight);
+    columns = (std::max)(1, columns);
+    rows = (std::max)(1, rows);
+
+    int imageWidth = frameWidth * columns;
+    int imageHeight = frameHeight * rows;
+    int rowBytesUnpadded = imageWidth * 3;
+    int rowBytes = (rowBytesUnpadded + 3) & ~3;
+    int imageSize = rowBytes * imageHeight;
+
+    std::vector<unsigned char> pixels(static_cast<size_t>(imageSize), 255);
+
+    auto pixelOffset = [&](int x, int y) -> size_t {
+        int clampedX = (std::max)(0, (std::min)(imageWidth - 1, x));
+        int clampedY = (std::max)(0, (std::min)(imageHeight - 1, y));
+        int bmpY = imageHeight - 1 - clampedY;
+        return static_cast<size_t>(bmpY * rowBytes + clampedX * 3);
+    };
+
+    auto putPixel = [&](int x, int y, unsigned char r, unsigned char g, unsigned char b) {
+        size_t offset = pixelOffset(x, y);
+        pixels[offset + 0] = b;
+        pixels[offset + 1] = g;
+        pixels[offset + 2] = r;
+    };
+
+    auto drawLine = [&](int x0, int y0, int x1, int y1, unsigned char r, unsigned char g, unsigned char b) {
+        int dx = std::abs(x1 - x0);
+        int sx = x0 < x1 ? 1 : -1;
+        int dy = -std::abs(y1 - y0);
+        int sy = y0 < y1 ? 1 : -1;
+        int err = dx + dy;
+        while (true) {
+            putPixel(x0, y0, r, g, b);
+            if (x0 == x1 && y0 == y1) {
+                break;
+            }
+            int e2 = 2 * err;
+            if (e2 >= dy) {
+                err += dy;
+                x0 += sx;
+            }
+            if (e2 <= dx) {
+                err += dx;
+                y0 += sy;
+            }
+        }
+    };
+
+    auto drawCircle = [&](int cx, int cy, int radius, unsigned char r, unsigned char g, unsigned char b) {
+        int x = radius;
+        int y = 0;
+        int err = 0;
+        while (x >= y) {
+            putPixel(cx + x, cy + y, r, g, b);
+            putPixel(cx + y, cy + x, r, g, b);
+            putPixel(cx - y, cy + x, r, g, b);
+            putPixel(cx - x, cy + y, r, g, b);
+            putPixel(cx - x, cy - y, r, g, b);
+            putPixel(cx - y, cy - x, r, g, b);
+            putPixel(cx + y, cy - x, r, g, b);
+            putPixel(cx + x, cy - y, r, g, b);
+            y += 1;
+            if (err <= 0) {
+                err += 2 * y + 1;
+            }
+            else {
+                x -= 1;
+                err -= 2 * x + 1;
+            }
+        }
+    };
+
+    auto lowerPerspective = LowerArg(perspective);
+    float armBias = 0.0f;
+    float legBias = 0.0f;
+    if (lowerPerspective == L"front") {
+        armBias = 0.0f;
+        legBias = 0.0f;
+    }
+    else if (lowerPerspective == L"isometric") {
+        armBias = 0.18f;
+        legBias = 0.14f;
+    }
+    else {
+        armBias = 0.28f;
+        legBias = 0.2f;
+    }
+
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < columns; ++col) {
+            int left = col * frameWidth;
+            int top = row * frameHeight;
+            int cx = left + frameWidth / 2;
+            int headY = top + frameHeight / 5;
+            int neckY = top + frameHeight / 3;
+            int hipY = top + (frameHeight * 2) / 3;
+            int footY = top + frameHeight - frameHeight / 10;
+            int armSpan = static_cast<int>(frameWidth * (0.18f + armBias));
+            int legSpan = static_cast<int>(frameWidth * (0.12f + legBias));
+            int phase = (col + row * columns) % 4;
+            int swing = phase < 2 ? 1 : -1;
+
+            // Frame border guide to draw over in external editors.
+            for (int x = left; x < left + frameWidth; ++x) {
+                putPixel(x, top, 220, 220, 220);
+                putPixel(x, top + frameHeight - 1, 220, 220, 220);
+            }
+            for (int y = top; y < top + frameHeight; ++y) {
+                putPixel(left, y, 220, 220, 220);
+                putPixel(left + frameWidth - 1, y, 220, 220, 220);
+            }
+
+            drawCircle(cx, headY, (std::max)(4, frameWidth / 10), 30, 30, 30);
+            drawLine(cx, neckY, cx, hipY, 30, 30, 30);
+            drawLine(cx, neckY + frameHeight / 14, cx - armSpan, neckY + frameHeight / 10 + swing * 3, 30, 30, 30);
+            drawLine(cx, neckY + frameHeight / 14, cx + armSpan, neckY + frameHeight / 10 - swing * 3, 30, 30, 30);
+            drawLine(cx, hipY, cx - legSpan, footY - swing * 2, 30, 30, 30);
+            drawLine(cx, hipY, cx + legSpan, footY + swing * 2, 30, 30, 30);
+        }
+    }
+
+#pragma pack(push, 1)
+    struct BmpFileHeader {
+        unsigned short type;
+        unsigned int size;
+        unsigned short reserved1;
+        unsigned short reserved2;
+        unsigned int offBits;
+    };
+    struct BmpInfoHeader {
+        unsigned int size;
+        int width;
+        int height;
+        unsigned short planes;
+        unsigned short bitCount;
+        unsigned int compression;
+        unsigned int sizeImage;
+        int xPelsPerMeter;
+        int yPelsPerMeter;
+        unsigned int clrUsed;
+        unsigned int clrImportant;
+    };
+#pragma pack(pop)
+
+    static_assert(sizeof(BmpFileHeader) == 14, "BMP file header must be 14 bytes");
+    static_assert(sizeof(BmpInfoHeader) == 40, "BMP info header must be 40 bytes");
+
+    BmpFileHeader fileHeader{};
+    fileHeader.type = 0x4D42;
+    fileHeader.offBits = sizeof(BmpFileHeader) + sizeof(BmpInfoHeader);
+    fileHeader.size = fileHeader.offBits + static_cast<unsigned int>(imageSize);
+
+    BmpInfoHeader infoHeader{};
+    infoHeader.size = sizeof(BmpInfoHeader);
+    infoHeader.width = imageWidth;
+    infoHeader.height = imageHeight;
+    infoHeader.planes = 1;
+    infoHeader.bitCount = 24;
+    infoHeader.compression = 0;
+    infoHeader.sizeImage = static_cast<unsigned int>(imageSize);
+    infoHeader.xPelsPerMeter = 2835;
+    infoHeader.yPelsPerMeter = 2835;
+
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+    out.write(reinterpret_cast<const char*>(&fileHeader), sizeof(fileHeader));
+    out.write(reinterpret_cast<const char*>(&infoHeader), sizeof(infoHeader));
+    out.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    return static_cast<bool>(out);
+}
+
+void GenerateSpriteTemplateFromManagerControls()
+{
+    auto readControlText = [](HWND control) -> std::wstring {
+        if (!control) return L"";
+        wchar_t buffer[1024]{};
+        GetWindowTextW(control, buffer, static_cast<int>(std::size(buffer)));
+        return TrimText(buffer);
+    };
+
+    std::wstring id = NormalizeTitleScreenText(readControlText(g_spriteIdEdit));
+    if (id.empty()) {
+        id = L"stick_template";
+        if (g_spriteIdEdit) SetWindowTextW(g_spriteIdEdit, id.c_str());
+    }
+
+    int columns = 8;
+    int rows = 1;
+    int frameW = 128;
+    int frameH = 128;
+    std::wstring perspective = NormalizeTitleScreenText(readControlText(g_spritePerspectiveEdit));
+    if (perspective.empty()) {
+        perspective = L"side";
+        if (g_spritePerspectiveEdit) SetWindowTextW(g_spritePerspectiveEdit, perspective.c_str());
+    }
+    TryParseIntArg(readControlText(g_spriteColumnsEdit), columns);
+    TryParseIntArg(readControlText(g_spriteRowsEdit), rows);
+    TryParseIntArg(readControlText(g_spriteFrameWEdit), frameW);
+    TryParseIntArg(readControlText(g_spriteFrameHEdit), frameH);
+
+    std::filesystem::path outputDir = std::filesystem::current_path() / "exports" / "sprites" / "templates";
+    std::error_code ec;
+    std::filesystem::create_directories(outputDir, ec);
+    std::wstring fileId = SanitizeFileToken(id);
+    std::wstring filePerspective = SanitizeFileToken(perspective);
+    std::filesystem::path outputPath = outputDir / (Narrow(fileId) + "." + Narrow(filePerspective) + ".stick-template.bmp");
+
+    if (!WriteStickFigureTemplateBmp(outputPath.wstring(), frameW, frameH, columns, rows, perspective)) {
+        SetCommandStatus(L"Sprite template write failed");
+        return;
+    }
+
+    if (g_spriteImageEdit) {
+        SetWindowTextW(g_spriteImageEdit, outputPath.wstring().c_str());
+    }
+    if (g_spriteGroupEdit) {
+        SetWindowTextW(g_spriteGroupEdit, L"template");
+    }
+    if (g_spriteComboEdit) {
+        SetWindowTextW(g_spriteComboEdit, L"stick");
+    }
+    SetCommandStatus(L"Sprite template ready: " + outputPath.wstring() + L" (draw over and click Load Sheet)");
+}
+
+void ApplySpriteSheetFromManagerControls()
+{
+    auto readControlText = [](HWND control) -> std::wstring {
+        if (!control) return L"";
+        wchar_t buffer[1024]{};
+        GetWindowTextW(control, buffer, static_cast<int>(std::size(buffer)));
+        return TrimText(buffer);
+    };
+
+    std::wstring id = NormalizeTitleScreenText(readControlText(g_spriteIdEdit));
+    std::wstring image = readControlText(g_spriteImageEdit);
+    std::wstring columns = readControlText(g_spriteColumnsEdit);
+    std::wstring rows = readControlText(g_spriteRowsEdit);
+    std::wstring frameW = readControlText(g_spriteFrameWEdit);
+    std::wstring frameH = readControlText(g_spriteFrameHEdit);
+
+    std::wstring statusText;
+    if (id.empty() || image.empty()) {
+        statusText = L"Sprite Manager: id and image are required";
+        SetCommandStatus(statusText);
+        return;
+    }
+
+    std::wstring command = L"sprite-sheet create --id " + CommandFileArg(id)
+        + L" --image " + CommandFileArg(image)
+        + L" --columns " + (columns.empty() ? L"8" : columns)
+        + L" --rows " + (rows.empty() ? L"1" : rows)
+        + L" --frame-size " + (frameW.empty() ? L"128" : frameW) + L"x" + (frameH.empty() ? L"128" : frameH)
+        + L" --alpha-source straight --alpha-cutoff 0.1 --preserve-alpha --transparent-background";
+
+    bool ok = ExecuteCommandText(command, statusText);
+    SetCommandStatus(statusText);
+    if (ok) {
+        RegisterSpriteSheetCatalogFromManagerControls();
+        RefreshSpriteSheetManagerWindow();
+    }
+}
+
+void RegisterSpriteSheetCatalogFromManagerControls()
+{
+    auto readControlText = [](HWND control) -> std::wstring {
+        if (!control) return L"";
+        wchar_t buffer[512]{};
+        GetWindowTextW(control, buffer, static_cast<int>(std::size(buffer)));
+        return TrimText(buffer);
+    };
+
+    std::wstring sheetId = NormalizeTitleScreenText(readControlText(g_spriteIdEdit));
+    std::wstring groupName = NormalizeTitleScreenText(readControlText(g_spriteGroupEdit));
+    std::wstring comboName = NormalizeTitleScreenText(readControlText(g_spriteComboEdit));
+    std::wstring versionText = readControlText(g_spriteVersionEdit);
+    std::wstring perspective = NormalizeTitleScreenText(readControlText(g_spritePerspectiveEdit));
+    int version = 1;
+    TryParseIntArg(versionText, version);
+    version = (std::max)(1, version);
+
+    if (sheetId.empty()) {
+        SetCommandStatus(L"Sprite Manager: sheet id required for catalog");
+        return;
+    }
+    if (groupName.empty()) groupName = L"default";
+    if (comboName.empty()) comboName = L"base";
+    if (perspective.empty()) perspective = L"side";
+
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        BgeSpriteSheetCatalogEntry* existing = nullptr;
+        for (auto& entry : g_spriteSheetAnimatorState.catalogEntries) {
+            if (entry.sheetId == sheetId) {
+                existing = &entry;
+                break;
+            }
+        }
+        if (existing) {
+            existing->groupName = groupName;
+            existing->comboName = comboName;
+            existing->version = version;
+            existing->perspective = perspective;
+        }
+        else {
+            BgeSpriteSheetCatalogEntry entry;
+            entry.sheetId = sheetId;
+            entry.groupName = groupName;
+            entry.comboName = comboName;
+            entry.version = version;
+            entry.perspective = perspective;
+            g_spriteSheetAnimatorState.catalogEntries.push_back(entry);
+        }
+    }
+
+    SetCommandStatus(L"Sprite catalog saved: " + sheetId + L" -> " + groupName + L"/" + comboName + L" v" + std::to_wstring(version) + L" | " + perspective);
+    RefreshSpriteSheetManagerWindow();
+}
+
+void CreateSpriteSheetManagerWindowControls(HWND hWnd)
+{
+    g_spriteManagerStatus = CreateControl(hWnd, L"STATIC", L"Sprite Manager", 0, IDC_BGE_SPRITE_MANAGER_STATUS, 16, 12, 560, 20);
+    g_spriteManagerList = CreateControl(hWnd, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, IDC_BGE_SPRITE_MANAGER_LIST, 16, 40, 560, 128);
+
+    CreateControl(hWnd, L"STATIC", L"Sheet ID", 0, 0, 16, 184, 72, 20);
+    g_spriteIdEdit = CreateControl(hWnd, L"EDIT", L"chasqui_base", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_ID, 88, 180, 180, 24);
+    CreateControl(hWnd, L"STATIC", L"Image", 0, 0, 292, 184, 72, 20);
+    g_spriteImageEdit = CreateControl(hWnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_IMAGE, 364, 180, 200, 24);
+
+    CreateControl(hWnd, L"STATIC", L"Columns", 0, 0, 16, 218, 72, 20);
+    g_spriteColumnsEdit = CreateControl(hWnd, L"EDIT", L"8", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_COLUMNS, 88, 214, 180, 24);
+    CreateControl(hWnd, L"STATIC", L"Rows", 0, 0, 292, 218, 72, 20);
+    g_spriteRowsEdit = CreateControl(hWnd, L"EDIT", L"1", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_ROWS, 364, 214, 200, 24);
+
+    CreateControl(hWnd, L"STATIC", L"Frame W", 0, 0, 16, 252, 72, 20);
+    g_spriteFrameWEdit = CreateControl(hWnd, L"EDIT", L"128", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_FRAME_W, 88, 248, 180, 24);
+    CreateControl(hWnd, L"STATIC", L"Frame H", 0, 0, 292, 252, 72, 20);
+    g_spriteFrameHEdit = CreateControl(hWnd, L"EDIT", L"128", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_FRAME_H, 364, 248, 200, 24);
+
+    CreateControl(hWnd, L"STATIC", L"Group", 0, 0, 16, 286, 72, 20);
+    g_spriteGroupEdit = CreateControl(hWnd, L"EDIT", L"runner", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_GROUP, 88, 282, 180, 24);
+    CreateControl(hWnd, L"STATIC", L"Combo", 0, 0, 292, 286, 72, 20);
+    g_spriteComboEdit = CreateControl(hWnd, L"EDIT", L"base", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_COMBO, 364, 282, 200, 24);
+
+    CreateControl(hWnd, L"STATIC", L"Version", 0, 0, 16, 320, 72, 20);
+    g_spriteVersionEdit = CreateControl(hWnd, L"EDIT", L"1", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_VERSION, 88, 316, 96, 24);
+    CreateControl(hWnd, L"STATIC", L"Perspective", 0, 0, 292, 320, 72, 20);
+    g_spritePerspectiveEdit = CreateControl(hWnd, L"EDIT", L"side", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_SPRITE_PERSPECTIVE, 364, 316, 200, 24);
+
+    g_spriteImportPluginButton = CreateControl(hWnd, L"BUTTON", L"Import", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SPRITE_IMPORT_PLUGIN, 16, 358, 108, 28);
+    g_spriteTemplateButton = CreateControl(hWnd, L"BUTTON", L"Template", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SPRITE_TEMPLATE, 132, 358, 104, 28);
+    g_spriteCreateButton = CreateControl(hWnd, L"BUTTON", L"Load Sheet", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SPRITE_CREATE, 244, 358, 104, 28);
+    g_spriteRegisterButton = CreateControl(hWnd, L"BUTTON", L"Save Catalog", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SPRITE_REGISTER, 356, 358, 128, 28);
+    g_spriteRefreshButton = CreateControl(hWnd, L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SPRITE_REFRESH, 492, 358, 84, 28);
+
+    LayoutSpriteSheetManagerWindow(hWnd);
+    RefreshSpriteSheetManagerWindow();
+}
+
+void ShowSpriteSheetManagerWindow()
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        return;
+    }
+
+    if (g_spriteManagerWindow && IsWindow(g_spriteManagerWindow)) {
+        RefreshSpriteSheetManagerWindow();
+        ShowWindow(g_spriteManagerWindow, SW_SHOWNORMAL);
+        SetForegroundWindow(g_spriteManagerWindow);
+        return;
+    }
+
+    if (!RegisterSpriteSheetManagerWindowClass()) {
+        SetCommandStatus(L"Sprite Manager window unavailable");
+        return;
+    }
+
+    g_spriteManagerWindow = CreateWindowW(kBgeSpriteManagerWindowClass, L"BasicGameEngine - Sprite Sheet Manager", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT, 0, 620, 500, g_hWnd, nullptr, hInst, nullptr);
+    if (!g_spriteManagerWindow) {
+        SetCommandStatus(L"Sprite Manager window unavailable");
+        return;
+    }
+
+    ShowWindow(g_spriteManagerWindow, SW_SHOWNORMAL);
+    UpdateWindow(g_spriteManagerWindow);
+    SetForegroundWindow(g_spriteManagerWindow);
+    SetCommandStatus(L"Sprite Manager window open");
+}
+
+LRESULT CALLBACK SpriteManagerWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    switch (message) {
+    case WM_CREATE:
+        CreateSpriteSheetManagerWindowControls(hWnd);
+        return 0;
+
+    case WM_SIZE:
+        LayoutSpriteSheetManagerWindow(hWnd);
+        return 0;
+
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDC_BGE_SPRITE_IMPORT_PLUGIN) {
+            std::wstring statusText;
+            ExecuteCommandText(L"plugin import bge.piece.sprite-sheet-animator", statusText);
+            SetCommandStatus(statusText);
+            RefreshSpriteSheetManagerWindow();
+            return 0;
+        }
+        if (LOWORD(wParam) == IDC_BGE_SPRITE_CREATE) {
+            ApplySpriteSheetFromManagerControls();
+            return 0;
+        }
+        if (LOWORD(wParam) == IDC_BGE_SPRITE_TEMPLATE) {
+            GenerateSpriteTemplateFromManagerControls();
+            return 0;
+        }
+        if (LOWORD(wParam) == IDC_BGE_SPRITE_REGISTER) {
+            RegisterSpriteSheetCatalogFromManagerControls();
+            return 0;
+        }
+        if (LOWORD(wParam) == IDC_BGE_SPRITE_REFRESH) {
+            RefreshSpriteSheetManagerWindow();
+            return 0;
+        }
+        break;
+
+    case WM_KEYDOWN:
+        if (wParam == VK_ESCAPE) {
+            SendMessageW(hWnd, WM_CLOSE, 0, 0);
+            return 0;
+        }
+        break;
+
+    case WM_CLOSE:
+        ShowWindow(hWnd, SW_HIDE);
+        return 0;
+
+    case WM_DESTROY:
+        if (hWnd == g_spriteManagerWindow) {
+            g_spriteManagerWindow = nullptr;
+            g_spriteManagerStatus = nullptr;
+            g_spriteManagerList = nullptr;
+            g_spriteIdEdit = nullptr;
+            g_spriteImageEdit = nullptr;
+            g_spriteColumnsEdit = nullptr;
+            g_spriteRowsEdit = nullptr;
+            g_spriteFrameWEdit = nullptr;
+            g_spriteFrameHEdit = nullptr;
+            g_spriteGroupEdit = nullptr;
+            g_spriteComboEdit = nullptr;
+            g_spriteVersionEdit = nullptr;
+            g_spritePerspectiveEdit = nullptr;
+            g_spriteCreateButton = nullptr;
+            g_spriteRegisterButton = nullptr;
+            g_spriteImportPluginButton = nullptr;
+            g_spriteRefreshButton = nullptr;
+            g_spriteTemplateButton = nullptr;
+        }
+        return 0;
+    }
+
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
 LRESULT CALLBACK CommandEditProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == WM_KEYDOWN && wParam == VK_RETURN) {
@@ -9553,8 +13173,9 @@ void CreateBallControls(HWND hWnd)
     g_velocityYEdit = CreateControl(hWnd, L"EDIT", L"135", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_VELOCITY_Y, 520, 5, 58, 24);
     g_applyVectorButton = CreateControl(hWnd, L"BUTTON", L"Set Vector", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_APPLY_VECTOR, 586, 5, 86, 24);
     g_loadBackgroundButton = CreateControl(hWnd, L"BUTTON", L"Background", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_LOAD_BACKGROUND, 680, 5, 96, 24);
-    g_openMappingButton = CreateControl(hWnd, L"BUTTON", L"Mapping", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OPEN_MAPPING, 784, 5, 80, 24);
-    g_editModeStatus = CreateControl(hWnd, L"STATIC", L"Translate 1x", 0, IDC_BGE_EDIT_MODE_STATUS, 872, 9, 100, 20);
+    g_openMappingButton = CreateControl(hWnd, L"BUTTON", L"Mapping", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OPEN_MAPPING, 784, 5, 72, 24);
+    g_openSpriteManagerButton = CreateControl(hWnd, L"BUTTON", L"Sprites", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OPEN_SPRITE_MANAGER, 862, 5, 74, 24);
+    g_editModeStatus = CreateControl(hWnd, L"STATIC", L"Translate 1x", 0, IDC_BGE_EDIT_MODE_STATUS, 944, 9, 80, 20);
 
     CreateControl(hWnd, L"STATIC", L"Group", 0, 0, 8, 42, 44, 20);
     g_objectGroupCombo = CreateControl(hWnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_BGE_OBJECT_GROUP_COMBO, 58, 38, 132, 180);
@@ -9591,8 +13212,13 @@ void CreateBallControls(HWND hWnd)
         g_commandEditOriginalProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_commandEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CommandEditProc)));
     }
     g_runCommandButton = CreateControl(hWnd, L"BUTTON", L"Run", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_RUN_COMMAND, 310, 100, 46, 24);
-    g_asteroidGameWorkerButton = CreateControl(hWnd, L"BUTTON", L"Game", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_GAME_WORKER, 364, 100, 56, 24);
-    g_asteroidFireButton = CreateControl(hWnd, L"BUTTON", L"Fire", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_FIRE, 426, 100, 48, 24);
+    g_selectedGameCombo = CreateControl(hWnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_BGE_SELECTED_GAME_COMBO, 364, 100, 96, 120);
+    SendMessageW(g_selectedGameCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Basic Balls"));
+    SendMessageW(g_selectedGameCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Asteroids"));
+    SendMessageW(g_selectedGameCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Inti"));
+    SendMessageW(g_selectedGameCombo, CB_SETCURSEL, 0, 0);
+    g_asteroidGameWorkerButton = CreateControl(hWnd, L"BUTTON", L"Game", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_GAME_WORKER, 466, 100, 56, 24);
+    g_asteroidFireButton = CreateControl(hWnd, L"BUTTON", L"Fire", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_FIRE, 528, 100, 48, 24);
     g_asteroidHyperspaceButton = CreateControl(hWnd, L"BUTTON", L"Hyper", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_HYPERSPACE, 480, 100, 62, 24);
     g_asteroidPauseButton = CreateControl(hWnd, L"BUTTON", L"Pause", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_PAUSE, 548, 100, 58, 24);
     g_asteroidResumeButton = CreateControl(hWnd, L"BUTTON", L"Resume", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_RESUME, 612, 100, 70, 24);
@@ -9607,6 +13233,10 @@ void CreateBallControls(HWND hWnd)
 
 void LayoutBallControls(HWND hWnd)
 {
+    if (g_studioVisible) {
+        if (Studio::materialPanel.window) Studio::materialPanel.Layout(hWnd);
+        return;
+    }
     if (g_playerRuntimeMode) {
         return;
     }
@@ -9652,6 +13282,7 @@ void LayoutBallControls(HWND hWnd)
     placeRight(g_asteroidHyperspaceButton, 62, !tiny);
     placeRight(g_asteroidFireButton, 48);
     placeRight(g_asteroidGameWorkerButton, 56);
+    placeRight(g_selectedGameCombo, 96);
     placeRight(g_runCommandButton, 46);
 
     if (g_commandEdit) {
@@ -9663,6 +13294,8 @@ void LayoutBallControls(HWND hWnd)
     if (g_gameHudStatus) {
         SetWindowPos(g_gameHudStatus, nullptr, 8, 126, (std::max)(96, width - 16), 14, SWP_NOZORDER | SWP_NOACTIVATE);
     }
+
+    RefreshAuthorButtonStrip();
 }
 
 void UpdateControllerTargetLabel()
@@ -10206,6 +13839,34 @@ void ExecuteAsteroidCommandFromControls(const wchar_t* commandText)
     }
 }
 
+void ExecuteSelectedGameFromControls()
+{
+    if (!CurrentProcessOwnsGameLoop()) {
+        return;
+    }
+
+    LRESULT selection = g_selectedGameCombo ? SendMessageW(g_selectedGameCombo, CB_GETCURSEL, 0, 0) : 0;
+    if (selection == 0 || selection == CB_ERR) {
+        ActivateExclusiveGameModule(BgeActiveGameModule::None, true);
+        std::wstring statusText;
+        StartAnimationState(statusText);
+        SetCommandStatus(statusText);
+        if (g_hWnd) {
+            SetFocus(g_hWnd);
+        }
+        return;
+    }
+
+    const wchar_t* commandText = selection == 2 ? L"inti game" : L"asteroid game";
+
+    std::wstring statusText;
+    ExecuteCommandText(commandText, statusText);
+    SetCommandStatus(statusText);
+    if (g_hWnd) {
+        SetFocus(g_hWnd);
+    }
+}
+
 void SyncBallControls()
 {
     if (g_isController) {
@@ -10252,6 +13913,7 @@ void SyncBallControls()
     swprintf_s(value, L"%d", static_cast<int>(selectedSlot.colorB * 255.0f));
     if (g_colorBEdit) SetWindowTextW(g_colorBEdit, value);
     RefreshAsteroidAlphaWindow();
+    RefreshSpriteSheetManagerWindow();
 
     for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
         wchar_t label[16]{};
@@ -10306,6 +13968,7 @@ void SyncBallControls()
         g_stopAnimationButton,
         g_loadBackgroundButton,
         g_openMappingButton,
+        g_openSpriteManagerButton,
         g_editModeStatus,
         g_velocityXEdit,
         g_velocityYEdit,
@@ -10321,6 +13984,7 @@ void SyncBallControls()
         g_setPlayerButton,
         g_playerStatus,
         g_gameHudStatus,
+        g_selectedGameCombo,
         g_asteroidGameWorkerButton,
         g_asteroidFireButton,
         g_asteroidHyperspaceButton,
@@ -10501,13 +14165,12 @@ void UpdateCurrentHeartbeat()
     if (now - g_lastHeartbeatTick < 1000) {
         return;
     }
-    g_lastHeartbeatTick = now;
-
-    CoordLock lock(g_coordMutex);
+    CoordLock lock(g_coordMutex, 0);
     if (!lock.locked()) {
         return;
     }
 
+    g_lastHeartbeatTick = now;
     if (g_isController && g_sharedData->controllerPid == g_currentPid) {
         g_sharedData->controllerHeartbeatTick = now;
         PruneStaleWorkersLocked(g_sharedData);
@@ -10542,7 +14205,6 @@ void RequestManagedWorkersClose()
         return;
     }
 
-    g_closeBroadcastSent = true;
     std::vector<DWORD> workerPids;
 
     {
@@ -10560,6 +14222,7 @@ void RequestManagedWorkersClose()
         }
     }
 
+    g_closeBroadcastSent = true;
     for (DWORD pid : workerPids) {
         CloseWindowContext context{ pid, false };
         EnumWindows(CloseWindowForProcessCallback, reinterpret_cast<LPARAM>(&context));
@@ -10597,25 +14260,33 @@ void GameLoop()
             continue;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(gameLoopMutex);
-            ProcessPendingRendererCommands();
-        }
+        ProcessPendingRendererCommands();
 
         if (!DirectXRendererActive() && (!isFocused || GetForegroundWindow() != g_hWnd)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
 
-        std::lock_guard<std::mutex> lock(gameLoopMutex);
-
         QueryPerformanceCounter(&currentTime);
         double deltaTime = (double)(currentTime.QuadPart - previousTime.QuadPart) * 1000.0 / frequency.QuadPart;
         previousTime = currentTime;
 
         if (DirectXRendererActive()) {
-            TickActiveRenderer(deltaTime);
-            RenderActiveRenderer();
+            {
+                std::lock_guard<std::mutex> lock(ballConfigMutex);
+                if (g_pendingSteps) {
+                    --g_pendingSteps;
+                    g_steppingFrame = true;
+                }
+            }
+            if (g_steppingFrame) ApplyBallStateToRenderer();
+            TickActiveRenderer(g_steppingFrame ? BGE_ANIMATION_STEP_MILLISECONDS : deltaTime);
+            if (g_steppingFrame) {
+                g_steppingFrame = false;
+                ApplyBallStateToRenderer();
+                LogRendererMessage("[BouncingBallControls] step-animation ticks=1");
+            }
+            RenderActiveRenderer(g_studioRequested ? Studio::Preview(deltaTime) : nullptr);
         }
         else if (g_showMutexLine) {
             if (movingRight) {
@@ -10636,8 +14307,9 @@ void GameLoop()
             InvalidateRect(g_hWnd, &updateRect, FALSE);
         }
 
-        if (!g_playerRuntimeMode) {
-            statusBarMgr.Update();
+        // Coalesce notifications while the window is busy. Never wait for its pump.
+        if (!g_frameNotificationPending.exchange(true) && !PostMessageW(g_hWnd, BGE_FRAME_READY, 0, 0)) {
+            g_frameNotificationPending = false;
         }
 
         QueryPerformanceCounter(&currentTime);
@@ -10707,8 +14379,24 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 {
     hInst = hInstance; // Store instance handle in our global variable
 
+    int initialWidth = 980;
+    int initialHeight = 720;
+    if (CurrentProcessOwnsGameLoop()) {
+        int rememberedWidth = 0;
+        int rememberedHeight = 0;
+        if (LoadRememberedGameClientResolution(rememberedWidth, rememberedHeight)) {
+            initialWidth = rememberedWidth;
+            initialHeight = rememberedHeight;
+        }
+    }
+
+    RECT targetRect = { 0, 0, initialWidth, initialHeight };
+    AdjustWindowRectEx(&targetRect, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, !g_playerRuntimeMode, 0);
+    int winWidth = targetRect.right - targetRect.left;
+    int winHeight = targetRect.bottom - targetRect.top;
+
     HWND hWnd = CreateWindowW(szWindowClass, szTitle, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, 0, 980, 720, nullptr, nullptr, hInstance, nullptr);
+        CW_USEDEFAULT, 0, winWidth, winHeight, nullptr, nullptr, hInstance, nullptr);
 
     if (!hWnd)
     {
@@ -10716,6 +14404,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
     }
 
     g_hWnd = hWnd; // Store the handle in a global variable
+    InitializeDearImGuiAdapter(g_hWnd);
 
     if (g_playerRuntimeMode) {
         SetMenu(hWnd, nullptr);
@@ -10745,6 +14434,9 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 // Window Procedure to handle window events
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
+    if (HandleDearImGuiMessage(hWnd, message, wParam, lParam)) {
+        return 0;
+    }
     switch (message)
     {
     case WM_CLOSE:
@@ -10761,6 +14453,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
         int x = GET_X_LPARAM(lParam);
         int y = GET_Y_LPARAM(lParam);
+        if (Studio::previewEnabled.load()) return 0;
+        if (TryHandleAuthorPlacementClick(x, y)) {
+            break;
+        }
         if (TrySelectObjectAtPoint(x, y)) {
             break;
         }
@@ -10906,6 +14602,23 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     }
     break;
 
+    case WM_DPICHANGED:
+        if (g_studioRequested) {
+            auto r = reinterpret_cast<RECT*>(lParam);
+            SetWindowPos(hWnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOACTIVATE|SWP_NOZORDER);
+            return 0;
+        }
+        return DefWindowProcW(hWnd,message,wParam,lParam);
+    case BgeMaterialPanel::Toggle:
+        if (g_studioVisible) Studio::Detach();
+        return 0;
+    case BGE_FRAME_READY:
+        if (g_dearImGuiAdapter) g_dearImGuiAdapter->DispatchSubmittedActions();
+        if (g_studioRequested) Studio::CheckPanel();
+        if (g_studioVisible) Studio::UpdateTimeline();
+        if (!g_playerRuntimeMode) statusBarMgr.Update();
+        g_frameNotificationPending = false;
+        return 0;
     case WM_APP: // Custom message identifier for tray icon
     {
         if (lParam == WM_RBUTTONDOWN) // Right-click on the tray icon
@@ -10960,6 +14673,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             SelectSoundSlotFromControls(wmId - IDC_BGE_SOUND_SLOT_BASE);
             break;
         }
+        if (wmId >= IDC_BGE_AUTHOR_BUTTON_BASE && wmId < IDC_BGE_AUTHOR_BUTTON_BASE + BGE_AUTHOR_BUTTON_MAX) {
+            ExecuteAuthorButtonClick(wmId - IDC_BGE_AUTHOR_BUTTON_BASE);
+            break;
+        }
 
         switch (wmId)
         {
@@ -10991,6 +14708,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             ShowMappingWindow();
             break;
 
+        case IDC_BGE_OPEN_SPRITE_MANAGER:
+            ShowSpriteSheetManagerWindow();
+            break;
+
         case IDC_BGE_APPLY_VECTOR:
             ApplyVectorFromControls();
             break;
@@ -11008,7 +14729,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             break;
 
         case IDC_BGE_ASTEROID_GAME_WORKER:
-            ExecuteAsteroidCommandFromControls(L"asteroid game");
+            ExecuteSelectedGameFromControls();
             break;
 
         case IDC_BGE_ASTEROID_FIRE:
@@ -11111,6 +14832,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     break;
 
     case WM_DESTROY:
+        // Keep the adapter alive until the runtime thread and renderers stop.
         PostQuitMessage(0);
         break;
 

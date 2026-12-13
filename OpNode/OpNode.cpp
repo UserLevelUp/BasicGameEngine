@@ -2,6 +2,7 @@
 
 #include "OpNode.h"
 #include "IOperate.h"
+#include <stdexcept>
 #include <algorithm> // For std::remove
 #include <string>
 #include "NameSpace.h"
@@ -18,12 +19,13 @@ OpNode::~OpNode() {}
 
 // Add a child node
 void OpNode::AddChild(const std::shared_ptr<OpNode>& child) {
-    children_.push_back(child);
-    child->parent_ = shared_from_this();  // Set the parent when adding a child
+    InsertChildAt(children_.size(), child);
 }
 
 // Remove a child node
 void OpNode::RemoveChild(const std::shared_ptr<OpNode>& child) {
+    if (!child || child->GetParent().get() != this) return;
+    child->parent_.reset();
     children_.remove(child);
 }
 
@@ -32,7 +34,7 @@ const std::list<std::shared_ptr<OpNode>>& OpNode::GetChildren() const {
 }
 
 std::shared_ptr<OpNode> OpNode::GetParent() const {
-    return parent_;
+    return parent_.lock();
 }
 
 size_t OpNode::GetChildIndex(const std::shared_ptr<OpNode>& child) const {
@@ -47,10 +49,16 @@ size_t OpNode::GetChildIndex(const std::shared_ptr<OpNode>& child) const {
 }
 
 void OpNode::InsertChildAt(size_t index, const std::shared_ptr<OpNode>& child) {
+    if (index > children_.size()) throw std::out_of_range("child index");
+    if (!child || child->GetParent()) throw std::invalid_argument("child must be detached");
+    auto parent = shared_from_this();
+    for (auto ancestor = parent; ancestor; ancestor = ancestor->GetParent()) {
+        if (ancestor == child) throw std::invalid_argument("cycle in OpNode hierarchy");
+    }
     auto it = children_.begin();
     std::advance(it, index);
     children_.insert(it, child);
-    child->parent_ = shared_from_this();  // Set the parent of the inserted child
+    child->parent_ = parent;
 }
 
 
@@ -66,6 +74,37 @@ void OpNode::AddAttribute(const std::string& key, const std::string& value) {
 // Remove an operation from the node
 void OpNode::RemoveOperation(const std::shared_ptr<IOperate>& operation) {
     operations_.remove_if([&](const std::shared_ptr<IOperate>& op) { return op == operation; });
+}
+
+void OpNode::ClearOperations() {
+    operations_.clear();
+}
+
+int OpNode::OperationsCount() const {
+    return static_cast<int>(operations_.size());
+}
+
+std::list<std::string> OpNode::GetKeys() const {
+    std::list<std::string> keys;
+    for (const auto& attribute : attributes_) {
+        keys.push_back(attribute.first);
+    }
+    return keys;
+}
+
+std::list<std::shared_ptr<OpNode>> OpNode::Find(const std::string& searchText, int index) {
+    std::list<std::shared_ptr<OpNode>> matches;
+    if (index < 0) {
+        return matches;
+    }
+    if (name_.find(searchText, static_cast<size_t>(index)) != std::string::npos) {
+        matches.push_back(shared_from_this());
+    }
+    for (const auto& child : children_) {
+        auto childMatches = child->Find(searchText, index);
+        matches.splice(matches.end(), childMatches);
+    }
+    return matches;
 }
 
 void OpNode::SetAttribute(const std::string& key, const std::string& value) {
@@ -143,10 +182,20 @@ std::list<std::string> OpNode::OperationIcons() const {
 }
 
 void OpNode::PerformOperations() {
-    // Iterate through each operation and perform it using this node as context
-    for (const auto& op : operations_) {
+    const auto snapshot = operations_; // callbacks can edit the operation list
+    for (const auto& op : snapshot) {
         if (op) {
             op->Operate(shared_from_this());
         }
     }
+}
+
+bool OpNode::BindAction(const std::string& symbol, Action action) {
+    return !symbol.empty() && action && actions_.emplace(symbol, std::move(action)).second;
+}
+
+OpNode::Result OpNode::Invoke(const std::string& symbol, const Arguments& args) {
+    auto it = actions_.find(symbol);
+    if (it == actions_.end()) return {false, "Unknown action: " + symbol};
+    return it->second(*this, args);
 }
