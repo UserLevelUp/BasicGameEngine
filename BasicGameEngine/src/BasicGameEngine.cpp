@@ -79,7 +79,7 @@ std::shared_ptr<BgeUiWindowMgr> g_uiSecondaryWindow;
 DWORD g_materialHost = 0;
 bool g_studioRequested = false;
 bool g_studioVisible = false;
-namespace Studio { void Initialize(); void Show(bool); void Hint(const std::wstring&); }
+namespace Studio { void Initialize(); void Show(bool); void Hint(const std::wstring&); bool Key(const MSG&); }
 std::atomic<bool> g_dearImGuiAttachRequested{false};
 
 std::string Narrow(const std::wstring& value);
@@ -906,7 +906,7 @@ void InitializeDearImGuiAdapter(HWND hWnd)
 {
     if (!g_dearImGuiAdapter) {
         g_dearImGuiAdapter = std::make_unique<BgeDearImGuiAdapter>();
-        if (!g_dearImGuiAdapter->Initialize(hWnd)) {
+        if (!g_dearImGuiAdapter->Initialize(hWnd, g_studioRequested)) {
             g_dearImGuiAdapter.reset();
             return;
         }
@@ -1322,7 +1322,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
-        if (g_studioVisible && msg.message == WM_KEYDOWN && msg.hwnd != g_hWnd &&
+        if (g_studioVisible && msg.message == WM_KEYDOWN && msg.hwnd != g_hWnd && !IsEditControl(msg.hwnd) &&
             (msg.wParam == VK_SPACE || msg.wParam == VK_RETURN) && GetAncestor(msg.hwnd,GA_ROOT) == g_hWnd) {
             if (!(msg.lParam & (1LL << 30))) SendMessageW(msg.hwnd,BM_CLICK,0,0);
             continue;
@@ -1332,6 +1332,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                 if (!(msg.lParam & (1LL << 30))) Studio::Show(!g_studioVisible);
                 continue;
             }
+            if (g_studioVisible && msg.hwnd == g_hWnd && Studio::Key(msg)) continue;
             if (g_studioVisible && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
                 std::wstring status;
                 ExecuteCommandText(L"opnode studio cancel",status);
@@ -10064,6 +10065,7 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         for (size_t i = 3; i < tokens.size(); ++i) args.push_back(Narrow(tokens[i]));
         auto result = BgeRoleNodes().Dispatch(Narrow(tokens[1]), Narrow(tokens[2]), args);
         statusText = WidenUtf8(result.message);
+        if (g_studioVisible && tokens[1] == L"studio") Studio::Hint(statusText);
         LogRendererMessage("[BgeOpNode] " + std::string(result.ok ? "ok " : "failed ") + result.message);
         return result.ok;
     }

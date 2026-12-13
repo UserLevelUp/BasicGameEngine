@@ -20,7 +20,7 @@ BgeDearImGuiAdapter::~BgeDearImGuiAdapter()
     Shutdown();
 }
 
-bool BgeDearImGuiAdapter::Initialize(HWND hWnd)
+bool BgeDearImGuiAdapter::Initialize(HWND hWnd, bool studio)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (initialized_) {
@@ -34,6 +34,15 @@ bool BgeDearImGuiAdapter::Initialize(HWND hWnd)
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    if (studio) {
+        char windows[MAX_PATH]{};
+        if (GetWindowsDirectoryA(windows,MAX_PATH)>0) {
+            auto path = std::string(windows) + "/Fonts/segoeui.ttf";
+            if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+                io.Fonts->AddFontFromFileTTF(path.c_str(),16.f);
+        }
+        io.IniFilename = nullptr;
+    }
     ImGui::StyleColorsDark();
     if (!ImGui_ImplWin32_Init(hWnd)) {
         ImGui::DestroyContext();
@@ -364,8 +373,11 @@ void BgeDearImGuiAdapter::DrawSpikeSurface()
             ImGui::PopStyleVar();
         }
         const auto& hint = model.hint.empty() ? model.lastResult.message : model.hint;
+        if (wide && model.strip.size() > 4) {
+            ImGui::TextColored(ImVec4(.47f,.86f,.94f,1),"Space   Play / pause        Left / Right   Step        Esc   Cancel placement");
+        }
         ImGui::TextWrapped("%s",hint.empty() ?
-            "Place points and connect them, or open Space Rocks in a separate window." : hint.c_str());
+            "Esc   Cancel placement      /      Space Rocks     Enter   Start      WASD   Move      Space   Fire      H   Jump" : hint.c_str());
         ImGui::End();
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor(3);

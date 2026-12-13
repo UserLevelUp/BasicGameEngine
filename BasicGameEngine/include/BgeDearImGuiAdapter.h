@@ -22,7 +22,7 @@ public:
     BgeDearImGuiAdapter(const BgeDearImGuiAdapter&) = delete;
     BgeDearImGuiAdapter& operator=(const BgeDearImGuiAdapter&) = delete;
 
-    bool Initialize(HWND hWnd);
+    bool Initialize(HWND hWnd, bool studio = false);
     void Shutdown();
     void AttachDirectX11(ID3D11Device* device, ID3D11DeviceContext* context);
     void AttachDirectX12(ID3D12Device* device, ID3D12CommandQueue* commandQueue, DXGI_FORMAT renderTargetFormat);
