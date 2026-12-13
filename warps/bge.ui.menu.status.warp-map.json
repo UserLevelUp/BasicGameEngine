@@ -1,0 +1,66 @@
+{
+  "bubble_uuid": "01a26dfb-6b68-739e-9bbb-2b7c90158023",
+  "current_slice": "feedback",
+  "goal": "Show menu feedback and live player state in the owning Windows UI",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #31",
+    "Window-thread UI updates",
+    "No simulation lock across a window send",
+    "Preserve diagnostics, player HUD and project isolation"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "feedback",
+      "slice_uuid": "01a26dfb-6b68-739e-9bbb-2b7d9464cf40",
+      "contract_hash": "contract:bge.ui.menu.status.feedback:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "feedback"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "player",
+      "slice_uuid": "01a26dfb-6b68-739e-9bbb-2b7e1e0ea300",
+      "contract_hash": "contract:bge.ui.menu.status.player:v1",
+      "depends_on": [
+        "feedback"
+      ],
+      "evidence_gates": [
+        "player"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "lifecycle",
+      "slice_uuid": "01a26dfb-6b68-739e-9bbb-2b7feff91e76",
+      "contract_hash": "contract:bge.ui.menu.status.lifecycle:v1",
+      "depends_on": [
+        "player"
+      ],
+      "evidence_gates": [
+        "lifecycle"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "renderers",
+      "slice_uuid": "01a26dfb-6b68-739e-9bbb-2b80b58fa8f2",
+      "contract_hash": "contract:bge.ui.menu.status.renderers:v1",
+      "depends_on": [
+        "lifecycle"
+      ],
+      "evidence_gates": [
+        "renderers"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.status"
+}
