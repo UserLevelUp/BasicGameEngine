@@ -83,3 +83,13 @@ function action(m,name)
     flags=ccall((:GetMenuState,"user32"),UInt32,(HWND,UInt32,UInt32),m,index,0x400)
     (;id,enabled=flags&3==0,checked=flags&8!=0)
 end
+
+# trigger: bge.ui.menu.status
+child(h,id)=ccall((:GetDlgItem,"user32"),HWND,(HWND,Cint),h,id)
+function readtext(h)
+    buf=zeros(UInt16,512)
+    n=ccall((:SendMessageW,"user32"),Int,(HWND,UInt32,UInt,Ptr{UInt16}),h,13,512,buf)
+    transcode(String,buf[1:n])
+end
+statusline(h)=readtext(child(h,101))
+visible(h)=ccall((:IsWindowVisible,"user32"),Cint,(HWND,),h)!=0

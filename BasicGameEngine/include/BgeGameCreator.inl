@@ -11,6 +11,12 @@ struct Document {
     Path path;
 };
 static Document current;
+// UI thread owns process observations. Closing the editor never stops a player.
+struct Player {
+    std::shared_ptr<void> process;
+    std::wstring name;
+};
+static std::vector<Player> players;
 static Path Directory() {
     wchar_t value[MAX_PATH]{};
     auto n=GetEnvironmentVariableW(L"BGE_GAMES_DIR",value,MAX_PATH);
@@ -99,8 +105,8 @@ static OpNode::Result Play() {
         return {false,"Project saved. Could not start the player."};
     LogRendererMessage("[bge.ui.menu.new-game] player pid="+std::to_string(process.dwProcessId)+" layout="+saved.cells);
     CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    return {true,"Press Enter in "+saved.name+" to begin"};
+    players.push_back({std::shared_ptr<void>(process.hProcess,CloseHandle),WidenUtf8(saved.name)});
+    return {true,saved.name+" opened | Enter to play"};
 }
 
 struct Editor {

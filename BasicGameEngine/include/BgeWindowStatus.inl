@@ -1,0 +1,69 @@
+// defines: bge.ui.menu.status
+// Included inside ActiveMenu. All reads of UI-owned project state and all
+// window updates happen on the window thread, outside the snapshot locks.
+static std::wstring lastResult=L"Ready | Alt+N for menu";
+
+static std::wstring RendererLabel() {
+    return BgeUsesDx12()?L"DX12":L"DX11";
+}
+
+static void ShowStatus() {
+    auto text=lastResult;
+    std::replace_if(text.begin(),text.end(),[](wchar_t c) {return c<L' ';},L' ');
+    if (text.size()>60) text=text.substr(0,57)+L"...";
+    if (!GameCreator::players.empty())
+        text+=L" | Players: "+std::to_wstring(GameCreator::players.size());
+    if (CurrentProcessOwnsGameLoop()) text+=L" | "+RendererLabel();
+    statusBarMgr.SetStatusText(text);
+}
+
+static void Report(bool ok,const std::wstring& message) {
+    lastResult=(ok?L"":L"Failed: ")+message;
+    ShowStatus();
+    CompactResult(ok,lastResult);
+}
+
+static void RefreshPlayerTitle() {
+    std::wstring state;
+    {
+        std::unique_lock<std::mutex> lock(ballConfigMutex,std::try_to_lock);
+        if (!lock || g_breakableRockFieldState.layout.empty()) return;
+        if (g_vectorShipState.gameOver) state=L"Game over - Enter to restart";
+        else if (g_titleScreenActive) state=L"Ready - Enter to play";
+        else if (!g_ballAnimationRunning) state=L"Paused";
+        else {
+            state=L"Playing";
+            if (auto wave=FindBgeCounterMutable(g_breakableRockFieldState.waveCounter))
+                state+=L" | Wave "+std::to_wstring(wave->value);
+        }
+    }
+    auto title=g_playerRuntimeTitle+L" | "+state+L" | "+RendererLabel();
+    static std::wstring previous;
+    if (title!=previous && SetWindowTextW(g_hWnd,title.c_str())) previous=title;
+}
+
+void Tick() {
+    if (g_playerRuntimeMode) { RefreshPlayerTitle(); return; }
+    if (!statusBarMgr.GetHandle()) return;
+    int count=-1;
+    if (g_sharedData && g_coordMutex) {
+        CoordLock guard(g_coordMutex,0);
+        if (guard.locked()) count=g_sharedData->instanceCount;
+    }
+    if (count>=0) statusBarMgr.UpdateInstanceCount(count);
+    auto& players=GameCreator::players;
+    std::wstring closed;
+    bool ok=true;
+    for (auto it=players.begin();it!=players.end();) {
+        if (WaitForSingleObject(it->process.get(),0)==WAIT_TIMEOUT) { ++it; continue; }
+        DWORD code=0;
+        ok=GetExitCodeProcess(it->process.get(),&code) && code==0;
+        closed=it->name+(ok?L" closed":L" exited with an error");
+        it=players.erase(it);
+    }
+    if (closed.empty()) ShowStatus();
+    else {
+        Report(ok,closed);
+        SetCommandStatus(closed);
+    }
+}

@@ -1212,6 +1212,8 @@ void LaunchBasicGameStack();
 bool EnsureCoordMutex();
 void PruneStaleWorkersLocked(SharedMemoryData* sharedData);
 
+namespace ActiveMenu { void Tick(); }
+
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     _In_opt_ HINSTANCE hPrevInstance,
     _In_ LPWSTR lpCmdLine,
@@ -1327,10 +1329,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         }
     }
 
-    // Update the instance count in the status bar
-    if (!g_playerRuntimeMode && sharedData) {
-        statusBarMgr.UpdateInstanceCount(sharedData->instanceCount); // Update status bar with instance count
-    }
+    if (!g_playerRuntimeMode) ActiveMenu::Tick();
 
     // Start the per-process runtime loop. Only the bge.game-loop worker runs
     // frame/update work; other processes keep their shared-memory heartbeat.
@@ -14318,6 +14317,7 @@ void GameLoop()
             InvalidateRect(g_hWnd, &updateRect, FALSE);
         }
 
+        if (!g_playerRuntimeMode) statusBarMgr.RecordFrame();
         // Coalesce notifications while the window is busy. Never wait for its pump.
         if (!g_frameNotificationPending.exchange(true) && !PostMessageW(g_hWnd, BGE_FRAME_READY, 0, 0)) {
             g_frameNotificationPending = false;
@@ -14488,11 +14488,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         }
 
         // Update instance count when the window is clicked
-        if (isFocused)
-        {
-            int instanceCount = g_sharedData ? g_sharedData->instanceCount : 0; // Get the updated count from shared memory
-            statusBarMgr.UpdateInstanceCount(instanceCount); // Update the status bar with the new count
-        }
+        if (isFocused && !g_playerRuntimeMode) ActiveMenu::Tick();
     }
     break;
 
@@ -14554,11 +14550,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         }
 
         // Update instance count when window becomes active
-        if (isFocused && !g_playerRuntimeMode)
-        {
-            int instanceCount = g_sharedData ? g_sharedData->instanceCount : 0; // Get the updated count from shared memory or IPC
-            statusBarMgr.UpdateInstanceCount(instanceCount); // Update the status bar with the new count
-        }
+        if (isFocused && !g_playerRuntimeMode) ActiveMenu::Tick();
         break;
 
     case WM_KILLFOCUS:
@@ -14566,6 +14558,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
 
     case WM_TIMER:
+        if (wParam == 1) ActiveMenu::Tick();
         AdvanceSoundSlotLoop();
         if (g_isController) {
             ProcessControllerUiAutomation();
@@ -14637,7 +14630,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (g_dearImGuiAdapter) g_dearImGuiAdapter->DispatchSubmittedActions();
         if (g_studioRequested) Studio::CheckPanel();
         if (g_studioVisible) Studio::UpdateTimeline();
-        if (!g_playerRuntimeMode) statusBarMgr.Update();
         g_frameNotificationPending = false;
         return 0;
     case WM_APP: // Custom message identifier for tray icon
