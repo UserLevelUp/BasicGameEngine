@@ -13,7 +13,26 @@ static void ShowStatus() {
     if (text.size()>60) text=text.substr(0,57)+L"...";
     if (!GameCreator::players.empty())
         text+=L" | Players: "+std::to_wstring(GameCreator::players.size());
-    if (CurrentProcessOwnsGameLoop()) text+=L" | "+RendererLabel();
+    if (g_isController && Dock::Count()) text+=L" | Docked: "+std::to_wstring(Dock::Count());
+    if (CurrentProcessOwnsGameLoop()) {
+        text+=L" | "+RendererLabel();
+        std::unique_lock<std::mutex> lock(ballConfigMutex,std::try_to_lock);
+        if(lock) {
+            if (GameplayOwnsInputLocked()) text+=L" | Game";
+            else text+=g_ballAnimationRunning?L" | Preview":L" | Edit";
+            if (g_objectSelectionActive && g_objectSlots[g_selectedObjectSlot].visible)
+                text+=L" | Object "+std::to_wstring(g_selectedObjectSlot+1);
+        }
+    }
+    else if (CurrentProcessOwnsSoundLoop()) {
+        text+=L" | Sound slot "+std::to_wstring(g_activeSoundSlot+1);
+        std::unique_lock<std::mutex> audio(g_playbackMutex,std::try_to_lock);
+        if(audio) text+=g_currentWav.empty()?L" | Idle":L" | WAV loaded";
+    }
+    else if (!g_isController) {
+        const auto role=ArtifactIndexForRole(g_workerName);
+        if (role>=0) text+=L" | "+std::wstring(kControllerArtifacts[role].displayName);
+    }
     statusBarMgr.SetStatusText(text);
 }
 

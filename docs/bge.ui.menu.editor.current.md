@@ -31,10 +31,14 @@ DX12 is the default. Add `--renderer dx11` to exercise DX11. Alt+N opens a tempo
 | Animation | Start, stop or advance a single frame |
 | Physics | Open a dedicated marble demo, enable collisions, inspect or hide contacts, remove an active wall |
 | Game | Launch game examples and access the current module's controls |
-| View | Current DirectX backend and display commands |
+| View | Scene and Inspector panels, current DirectX backend and display commands |
 | Tools | Active sprite, audio and workspace contributions |
-| Window | Controller actions for starting, showing or hiding workers |
+| Window | Controller actions for launching, docking, tiling and detaching workers |
 | Help | Keyboard controls, command help and About |
+
+## Controller workspace
+
+Open **Window → Dock running panels** to bring the active workers into the controller. Use **View → Scene and Inspector** to edit the selected object. The [workspace guide](bge.ui.menu.designer.current.md) covers the OpNode commands, feature switches and per-panel status.
 
 ## Steer a ball
 

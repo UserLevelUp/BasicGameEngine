@@ -6,6 +6,7 @@
 #include "BgeGameCreator.inl"
 #include "BgeLevelDesigner.inl"
 #include "BgeMenuFeatures.inl"
+#include "BgeDesigner.inl"
 
 namespace ActiveMenu {
 using namespace BgeNodeMenu;
@@ -121,6 +122,8 @@ WorkerSnapshot Worker(const std::wstring& role) {
     return it == workers.end() ? WorkerSnapshot{} : it->second;
 }
 
+#include "BgeDock.inl"
+
 void Refresh() {
     if (g_isController) { RefreshWorkers(); return; }
     if (!root || !CurrentProcessOwnsGameLoop()) return;
@@ -167,6 +170,7 @@ void Command(const Node& owner, Item item, std::string command, Describe describ
 
 void Controller() {
     auto windows = Group(root, "Session");
+    Dock::Register(windows);
     Command(windows, {"session.launch", "Window", "Launch basic game stack"}, "launch stack");
     Command(windows, {"session.history", "Tools", "Command history"}, "history");
     Command(windows, {"session.rocks", "Game", "Load Space Rocks"}, "asteroids");
@@ -199,6 +203,7 @@ void Controller() {
 }
 
 void Simulation() {
+    Designer::Register(root);
     auto scene = Group(root, "Scene");
     Command(scene, {"file.new","File","Begin authoring session"}, "author start Untitled-"+std::to_string(g_currentPid),
             [](Item& i){ i.enabled = !g_authorSessionActive; });

@@ -3,7 +3,7 @@
 // never authority. A missing worker still cannot run a simulation command.
 namespace MenuFeatures {
 struct Feature {const char* id; const wchar_t* label; bool enabled=true;};
-enum FeatureId { Startup,Levels,Orbit,Fuzz,Foot,Examples,Sprites };
+enum FeatureId { Startup,Levels,Orbit,Fuzz,Foot,Examples,Sprites,Docking,Designer };
 static Feature features[]={
     {"startup",L"Start scene worker on launch"},
     {"levels",L"Level designer"},
@@ -11,7 +11,9 @@ static Feature features[]={
     {"fuzz",L"Fuzzball collisions"},
     {"footfall",L"Footfall demo"},
     {"examples",L"Sample games"},
-    {"sprites",L"Sprite tools"}
+    {"sprites",L"Sprite tools"},
+    {"docking",L"Dock worker windows"},
+    {"designer",L"Scene and Inspector panels"}
 };
 static bool read(const Feature& feature) {
     return GetPrivateProfileIntW(L"MenuFeatures",WidenUtf8(feature.id).c_str(),1,BgeUserSettingsPath().c_str())!=0;
@@ -30,6 +32,10 @@ static bool allows(const std::string& id,bool confirm=false) {
     auto name=id.rfind("remote.",0)==0?id.substr(7):id;
     if(name.rfind("project.level.",0)==0) return selected(Levels);
     if(name.rfind("project.",0)==0) return selected(Orbit);
+    // Always keep an exit from an existing workspace.
+    if(name.rfind("dock.",0)==0 && name!="dock.detach-all" && name.rfind("dock.detach.",0)!=0 &&
+       name!="dock.home" && name.rfind("dock.focus.",0)!=0) return selected(Docking);
+    if(name.rfind("designer.",0)==0) return selected(Designer);
     if(name=="physics.footfall") return selected(Foot);
     if(name.rfind("physics.",0)==0) return selected(Fuzz);
     if(name.rfind("ui.sprite.",0)==0) return selected(Sprites);
