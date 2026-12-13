@@ -1,0 +1,80 @@
+{
+  "bubble_uuid": "01a26eac-28b3-72bb-a81e-9c982e70a815",
+  "current_slice": "reference",
+  "goal": "Distributed foot contacts across stone and a pressure plate",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #33",
+    "Keep Graph2 read-only",
+    "Only controller supplies motion",
+    "No blur in triggers",
+    "Validate generations before one publication"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "reference",
+      "slice_uuid": "01a26eac-28b3-72bb-a81e-9c99c16d5ecd",
+      "contract_hash": "contract:bge.physics.fuzzball.footfall.reference:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "reference"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "probes",
+      "slice_uuid": "01a26eac-28b3-72bb-a81e-9c9a067eff8a",
+      "contract_hash": "contract:bge.physics.fuzzball.footfall.probes:v1",
+      "depends_on": [
+        "reference"
+      ],
+      "evidence_gates": [
+        "probes"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "publish",
+      "slice_uuid": "01a26eac-28b3-72bb-a81e-9c9b7bd8cf87",
+      "contract_hash": "contract:bge.physics.fuzzball.footfall.publish:v1",
+      "depends_on": [
+        "probes"
+      ],
+      "evidence_gates": [
+        "publish"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "demo",
+      "slice_uuid": "01a26eac-28b3-72bb-a81e-9c9c0d012c69",
+      "contract_hash": "contract:bge.physics.fuzzball.footfall.demo:v1",
+      "depends_on": [
+        "publish"
+      ],
+      "evidence_gates": [
+        "demo"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "measure",
+      "slice_uuid": "01a26eac-28b3-72bb-a81e-9c9d60d8d270",
+      "contract_hash": "contract:bge.physics.fuzzball.footfall.measure:v1",
+      "depends_on": [
+        "demo"
+      ],
+      "evidence_gates": [
+        "measure"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.physics.fuzzball.footfall"
+}
