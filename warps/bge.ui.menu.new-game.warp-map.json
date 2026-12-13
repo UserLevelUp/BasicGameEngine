@@ -1,0 +1,79 @@
+{
+  "bubble_uuid": "01a26dee-d9e8-74e4-91d8-5ce17896c7a6",
+  "current_slice": "recipe",
+  "goal": "Create, play and reopen a game from the editor and publish reproducible steps in the PR",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #29",
+    "No commands required",
+    "Play in a separate window",
+    "Never overwrite an unrelated file"
+  ],
+  "required_slices": [
+    {
+      "slice_id": "recipe",
+      "slice_uuid": "01a26dee-da0e-7a43-8e9d-c18503e4025a",
+      "contract_hash": "contract:bge.ui.menu.new-game.recipe:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "recipe"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "create",
+      "slice_uuid": "01a26dee-da0f-7e2d-be79-a130acf4c18a",
+      "contract_hash": "contract:bge.ui.menu.new-game.create:v1",
+      "depends_on": [
+        "recipe"
+      ],
+      "evidence_gates": [
+        "create"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "play",
+      "slice_uuid": "01a26dee-da0f-7b26-8978-c0c3a7101792",
+      "contract_hash": "contract:bge.ui.menu.new-game.play:v1",
+      "depends_on": [
+        "create"
+      ],
+      "evidence_gates": [
+        "play"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "reopen",
+      "slice_uuid": "01a26dee-da0f-76d5-97d4-92bb9f400f83",
+      "contract_hash": "contract:bge.ui.menu.new-game.reopen:v1",
+      "depends_on": [
+        "play"
+      ],
+      "evidence_gates": [
+        "reopen"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    },
+    {
+      "slice_id": "walkthrough",
+      "slice_uuid": "01a26dee-da0f-71cd-ab77-076e4f299932",
+      "contract_hash": "contract:bge.ui.menu.new-game.walkthrough:v1",
+      "depends_on": [
+        "reopen"
+      ],
+      "evidence_gates": [
+        "walkthrough"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.new-game"
+}
