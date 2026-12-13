@@ -180,6 +180,7 @@
     <ClInclude Include="include\BgeStudio.inl" />
     <ClInclude Include="include\BgeMaterialExchange.h" />
     <ClInclude Include="include\BgeMaterialPanel.h" />
+    <ClInclude Include="include\BgeMeshPreview.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\AsteroidGameModule.cpp" />

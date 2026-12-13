@@ -30,6 +30,34 @@ namespace Studio {
     static BgeMaterialPanel materialPanel;
     static HANDLE detached = nullptr;
     static bool panelWanted = false;
+    static std::atomic<bool> previewEnabled{false};
+
+    const BgeMeshPreview* Preview(double dt) {
+        static BgeMaterial last;
+        static float angle = .52f;
+        static BgeMeshPreview mesh;
+        static unsigned frames = 0;
+        static double elapsed = 0;
+        // A busy writer never delays rendering. Reuse the previous committed record.
+        const bool active = previewEnabled.load();
+        if (active || elapsed >= 250) exchange.Read(last);
+        elapsed += dt;
+        ++frames;
+        if (elapsed >= 250) {
+            char status[152];
+            sprintf_s(status, "%s  |  %.0f fps  |  PID %lu  |  Material r%u  #%06X  |  %s", RendererApiName(),
+                1000.*frames/elapsed, g_currentPid, last.revision, last.rgb, active ? "3D" : "Scene");
+            panel->SetStudioStatus(status);
+            elapsed = 0;
+            frames = 0;
+        }
+        if (!active) return nullptr;
+        auto view = CurrentGameViewport();
+        angle = std::fmod(angle + DirectX::XMConvertToRadians(float(last.spin)) *
+            static_cast<float>(std::clamp(dt,0.,100.)/1000.), DirectX::XM_2PI);
+        mesh = BgeMeshPreview::Cube(angle,last.rgb,view.width,view.height);
+        return &mesh;
+    }
 
     void DisplayMaterial() {
         if (!materialPanel.window && !materialPanel.Create(g_hWnd,exchange)) return;
@@ -75,6 +103,7 @@ namespace Studio {
     void Show(bool compact) {
         if (!g_dearImGuiAdapter || g_studioVisible == compact) return;
         g_studioVisible = compact;
+        previewEnabled = compact && panelWanted;
         if (compact) {
             menu = GetMenu(g_hWnd);
             EnumChildWindows(g_hWnd, [](HWND child, LPARAM) -> BOOL {
@@ -131,6 +160,11 @@ namespace Studio {
 
     OpNode::Result PathTool(const std::string& tool) {
         std::wstring status;
+        if (tool == "points" && panelWanted) {
+            panelWanted = false;
+            previewEnabled = false;
+            if (materialPanel.window) ShowWindow(materialPanel.window,SW_HIDE);
+        }
         if (!pathOpen && tool != "points") return {false, "Start with Add points"};
         if (!pathOpen) {
             auto dir = std::filesystem::path(ExePath()).parent_path();
@@ -256,9 +290,15 @@ namespace Studio {
         };
         bind("points","Add points",true,[]{return PathTool("points");});
         bind("link","Connect",false,[]{return PathTool("link");});
-        bind("material","Material",nodes.Resolve("studio.material") != nullptr,[]() -> OpNode::Result {
-            if (detached) return {true,"Use Dock in the material window to return"};
+        bind("material","3D Material",nodes.Resolve("studio.material") != nullptr,[]() -> OpNode::Result {
+            if (detached) {
+                panelWanted = !panelWanted;
+                previewEnabled = panelWanted;
+                return {true,"Use Dock in the material window to return"};
+            }
             panelWanted = !panelWanted;
+            previewEnabled = panelWanted;
+            if (pathOpen && panelWanted) PathTool("cancel");
             if (panelWanted) DisplayMaterial();
             else if (materialPanel.window) ShowWindow(materialPanel.window,SW_HIDE);
             return {true, panelWanted ? "Choose a color or detach the editor. Esc cancels point placement." : "Material panel hidden"};

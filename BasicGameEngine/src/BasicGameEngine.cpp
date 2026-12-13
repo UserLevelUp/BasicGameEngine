@@ -766,7 +766,7 @@ void InitializeSelectedRenderer(HWND hWnd);
 void ShutdownActiveRenderer();
 void ResizeActiveRenderer();
 void TickActiveRenderer(double deltaMilliseconds);
-void RenderActiveRenderer();
+void RenderActiveRenderer(const BgeMeshPreview* preview);
 void ApplyBallStateToRenderer();
 void LogRendererMessage(const std::string& message);
 void LogRuntimeSceneState();
@@ -9633,12 +9633,12 @@ void TickActiveRenderer(double deltaMilliseconds)
     }
 }
 
-void RenderActiveRenderer()
+void RenderActiveRenderer(const BgeMeshPreview* preview)
 {
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
-        if (g_directX12Renderer) g_directX12Renderer->Render();
+        if (g_directX12Renderer) g_directX12Renderer->Render(preview);
     } else if (g_directX11Renderer) {
-        g_directX11Renderer->Render();
+        g_directX11Renderer->Render(preview);
     }
     if (g_dearImGuiAdapter) g_dearImGuiAdapter->PublishSubmittedActions();
 }
@@ -14245,7 +14245,7 @@ void GameLoop()
                 ApplyBallStateToRenderer();
                 LogRendererMessage("[BouncingBallControls] step-animation ticks=1");
             }
-            RenderActiveRenderer();
+            RenderActiveRenderer(g_studioRequested ? Studio::Preview(deltaTime) : nullptr);
         }
         else if (g_showMutexLine) {
             if (movingRight) {
@@ -14412,6 +14412,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
         int x = GET_X_LPARAM(lParam);
         int y = GET_Y_LPARAM(lParam);
+        if (Studio::previewEnabled.load()) return 0;
         if (TryHandleAuthorPlacementClick(x, y)) {
             break;
         }

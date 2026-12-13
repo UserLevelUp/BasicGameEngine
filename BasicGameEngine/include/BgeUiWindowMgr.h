@@ -47,7 +47,7 @@ private:
 };
 struct BgeUiWindowViewModel {
     bool compact = false;
-    std::string hint;
+    std::string hint, studioStatus;
     std::vector<BgeUiActionViewModel> strip;
     int highlighted = -1;
     std::string title = "BGE Command UI Spike";
@@ -78,6 +78,7 @@ public:
         model_.strip = std::move(items);
         model_.highlighted = selected;
     }
+    void SetStudioStatus(const std::string& status) { std::lock_guard<std::mutex> lock(mutex_); model_.studioStatus = status; }
     void SetHint(std::string hint) { std::lock_guard<std::mutex> lock(mutex_); model_.hint = std::move(hint); }
     void SetCompact(bool value) { std::lock_guard<std::mutex> lock(mutex_); model_.compact = value; }
     void SetTitle(std::string title) { std::lock_guard<std::mutex> lock(mutex_); model_.title = std::move(title); }
