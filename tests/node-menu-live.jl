@@ -1,89 +1,5 @@
 # trigger: bge.ui.menu.opnodes
-using Test
-const root = normpath(joinpath(@__DIR__, ".."))
-const exe = get(ENV, "BGE_EXE", joinpath(root,"BasicGameEngine","x64","Debug","BasicGameEngine.exe"))
-const HWND = Ptr{Cvoid}
-function window(pid)
-    h = HWND(0)
-    while true
-        h = ccall((:FindWindowExW,"user32"),HWND,(HWND,HWND,HWND,HWND),C_NULL,h,C_NULL,C_NULL)
-        h == C_NULL && return h
-        owner = Ref{UInt32}()
-        ccall((:GetWindowThreadProcessId,"user32"),UInt32,(HWND,Ref{UInt32}),h,owner)
-        if owner[] == pid && ccall((:IsWindowVisible,"user32"),Cint,(HWND,),h) != 0
-            return h
-        end
-    end
-end
-struct Packet
-    kind::UInt
-    bytes::UInt32
-    data::Ptr{UInt16}
-end
-function sendcmd(h,cmd)
-    data = transcode(UInt16,cmd*"\0")
-    reply = Ref{UInt}(0)
-    GC.@preserve data begin
-        packet = Packet(0xb6e00001, sizeof(data), pointer(data))
-        ok = ccall((:SendMessageTimeoutW,"user32"),Int,
-            (HWND,UInt32,UInt,Ref{Packet},UInt32,UInt32,Ref{UInt}),h,0x4a,0,packet,2,3000,reply)
-        ok != 0 || error("Timeout sending $cmd")
-    end
-    reply[] == 1
-end
-waitfor(f) = timedwait(f,15;pollint=0.05) == :ok
-function worker(test,renderer; extra=String[])
-    mktempdir() do dir
-        session = "node-menu-$(time_ns())"
-        logpath = joinpath(dir,"BasicGameEngine.log")
-        logtext() = isfile(logpath) ? read(logpath,String) : ""
-        args = renderer==12 ? String[] : ["--renderer","dx11"]
-        cmd = Cmd(`$exe --worker bge.game-loop --session $session $args $extra`;dir=dir)
-        p = run(pipeline(addenv(cmd,"BGE_SETTINGS_PATH"=>joinpath(dir,"settings.ini"));stdout=devnull,stderr=devnull);wait=false)
-        h = HWND(0)
-        try
-            waitfor(() -> occursin("Renderer] initialized",logtext())) || error(logtext())
-            h = window(getpid(p))
-            @assert h != C_NULL
-            test(h,session,logtext,dir)
-        finally
-            h != C_NULL && ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),h,0x10,0,0)
-            if timedwait(() -> !process_running(p),4) != :ok
-                kill(p)
-            end
-            wait(p)
-            @test success(p)
-        end
-    end
-end
-
-bar(h)=ccall((:GetMenu,"user32"),HWND,(HWND,),h)
-sub(h,i)=ccall((:GetSubMenu,"user32"),HWND,(HWND,Cint),h,i)
-items(h)=0:ccall((:GetMenuItemCount,"user32"),Cint,(HWND,),h)-1
-function label(h,i)
-    buf=zeros(UInt16,256)
-    n=ccall((:GetMenuStringW,"user32"),Cint,(HWND,UInt32,Ptr{UInt16},Cint,UInt32),h,i,buf,256,0x400)
-    replace(transcode(String,buf[1:n]),"&"=>"")
-end
-labels(h)=[label(h,i) for i in items(h)]
-function send(h,msg,w,l=0)
-    result=Ref{UInt}(0)
-    ok=ccall((:SendMessageTimeoutW,"user32"),Int,(HWND,UInt32,UInt,Int,UInt32,UInt32,Ref{UInt}),h,msg,w,l,2,3500,result)
-    ok!=0 || error("Window unresponsive")
-end
-function section(h,s)
-    main=bar(h)
-    index=findfirst(==(s),labels(main))-1
-    popup=sub(main,index)
-    send(h,0x117,UInt(popup),index)
-    popup
-end
-function action(m,name)
-    index=findfirst(==(name),labels(m))-1
-    id=ccall((:GetMenuItemID,"user32"),UInt32,(HWND,Cint),m,index)
-    flags=ccall((:GetMenuState,"user32"),UInt32,(HWND,UInt32,UInt32),m,index,0x400)
-    (;id,enabled=flags&3==0,checked=flags&8!=0)
-end
+include("menu-helpers.jl")
 @testset "Active engine menus" begin
     for renderer in (12,11)
         worker(renderer) do h,session,logtext,dir
@@ -147,6 +63,8 @@ end
                 @test waitfor(() -> window(getpid(game)) != C_NULL)
                 h=window(getpid(game))
                 @test waitfor(() -> "Add ball" in labels(section(main,"Scene")))
+                @test count(==("New Game..."),labels(section(main,"File")))==1
+                @test count(==("Open Game..."),labels(section(main,"File")))==1
                 add=action(section(main,"Scene"),"Add ball")
                 send(main,0x111,add.id)
                 @test "Resize object 1" in labels(section(h,"Edit"))

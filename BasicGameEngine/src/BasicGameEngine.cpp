@@ -50,6 +50,7 @@
 #include "../include/BasicGameRoleOperation.h"
 #include "../include/DirectX11BouncingBallOperation.h"
 #include "../include/BgeFuzzball.h"
+#include "../include/BgeOrbitProject.h"
 #include "../include/DirectX11BouncingBallRenderer.h"
 #include "../include/DirectX12BouncingBallRenderer.h"
 
@@ -400,6 +401,7 @@ struct BgeProjectileDefinition {
 };
 
 struct BgeBreakableRockFieldState {
+    std::string layout;
     bool active = false;
     std::vector<std::wstring> sizes = { L"large", L"medium", L"small" };
     int count = 4;
@@ -3189,10 +3191,16 @@ void ConfigureBgeRockSlotLocked(int slotIndex, const BgeBreakableRockFieldState&
     float phase = static_cast<float>(rockIndex) * 2.39996323f;
     float unitX = 0.5f + std::cos(phase) * 0.34f;
     float unitY = 0.5f + std::sin(phase) * 0.34f;
+    const bool authored = rockIndex >= 0 && size_t(rockIndex) < field.layout.size();
+    if (authored) {
+        auto point = BgeOrbit::Position(field.layout[rockIndex]);
+        unitX = point.x;
+        unitY = point.y;
+    }
     float x = ClampFloat(width * unitX, radius, (std::max)(radius, width - radius));
     float y = ClampFloat(viewport.playTop + height * unitY, viewport.playTop + radius, (std::max)(viewport.playTop + radius, viewport.playTop + height - radius));
 
-    if (VectorShipPlayerAliveLocked()) {
+    if (!authored && VectorShipPlayerAliveLocked()) {
         const BgeObjectSlotState& player = g_objectSlots[g_vectorShipState.slotIndex];
         float dx = x - player.x;
         float dy = y - player.y;
@@ -3285,6 +3293,14 @@ bool ExecuteBgeBreakableRockFieldCommand(const std::vector<std::wstring>& tokens
         int parsedCount = 0;
         if (TryParseIntArg(value, parsedCount)) {
             field.count = (std::max)(0, (std::min)(parsedCount, BGE_OBJECT_SLOT_COUNT - 1));
+        }
+    }
+    field.layout.clear();
+    if (TryGetCommandOptionValue(tokens, L"--layout", value)) {
+        field.layout = Narrow(value);
+        if (!BgeOrbit::ValidLayout(field.layout) || field.layout.size() != size_t(field.count)) {
+            statusText = L"Rock layout needs 2-6 separated cells A-X matching --count";
+            return false;
         }
     }
     if (TryGetCommandOptionValue(tokens, L"--split", value)) {
@@ -5885,6 +5901,7 @@ bool SpawnSpaceRocksWaveLocked(int waveIndex)
     SendWorkerTelemetry(L"game-event", L"wave-spawn", L"wave=" + std::to_wstring(waveIndex) + L" call=" + std::to_wstring(n));
 
     BgeBreakableRockFieldState field = g_breakableRockFieldState;
+    if (waveIndex == 1 && !field.layout.empty()) field.count = int(field.layout.size());
     // First wave: ensure a baseline count if author never spawned rocks.
     if (field.count <= 0) {
         field.count = 4;
@@ -5906,6 +5923,10 @@ bool SpawnSpaceRocksWaveLocked(int waveIndex)
         if (slotIndex < 0) break;
         ConfigureBgeRockSlotLocked(slotIndex, field, rockIndex, viewport);
         ++spawned;
+    }
+    if (!field.layout.empty()) {
+        LogRendererMessage("[bge.ui.menu.new-game] wave=" + std::to_string(waveIndex)
+            + " layout=" + field.layout + " spawned=" + std::to_string(spawned));
     }
     field.count = spawned;
     g_breakableRockFieldState = field;
@@ -8192,7 +8213,7 @@ bool ExtractCsvConstructionCommands(const std::wstring& text, std::vector<std::w
 
 bool LoadConstructionArtifactCommands(const std::wstring& path, std::vector<std::wstring>& commands, std::wstring& errorText)
 {
-    std::ifstream input(Narrow(path), std::ios::binary);
+    std::ifstream input(std::filesystem::path(path), std::ios::binary);
     if (!input) {
         errorText = L"Could not open construction artifact: " + path;
         return false;
