@@ -62,21 +62,27 @@ WCHAR szTitle[MAX_LOADSTRING];
 WCHAR szWindowClass[MAX_LOADSTRING];
 
 std::thread gameThread;        // Game loop thread
-std::mutex gameLoopMutex;      // Mutex for synchronizing game loop
+// The render loop is the sole owner of live renderer calls after initialization.
+constexpr UINT BGE_FRAME_READY = WM_APP + 7;
+std::atomic<bool> g_frameNotificationPending{false};
+unsigned g_pendingSteps = 0; // guarded by ballConfigMutex
+thread_local bool g_steppingFrame = false;
+std::mutex g_playbackMutex;
+std::vector<unsigned char> g_currentWav;
 std::mutex ballConfigMutex;
 
 std::unique_ptr<BgeDearImGuiAdapter> g_dearImGuiAdapter;
 std::shared_ptr<BgeUiWindowMgr> g_uiWindowManager = BgeUiWindowMgr::CreateWorkbench();
 std::shared_ptr<BgeUiThemeMgr> g_uiThemeManager = std::make_shared<BgeUiThemeMgr>();
 std::shared_ptr<BgeUiWindowMgr> g_uiSecondaryWindow;
-bool g_dearImGuiAttachRequested = false;
+std::atomic<bool> g_dearImGuiAttachRequested{false};
 
 std::string Narrow(const std::wstring& value);
 void InitializeDearImGuiAdapter(HWND hWnd);
 void ShutdownDearImGuiAdapter();
 void AttachDearImGuiToActiveRenderer();
 bool HandleDearImGuiMessage(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
-bool isFocused = true;         // Indicates whether this instance is focused
+std::atomic<bool> isFocused{true};         // Indicates whether this instance is focused
 std::atomic<bool> shouldRun{true}; // Shared stop signal for the runtime thread
 bool isPaused = false;         // Indicates whether the game is paused
 
@@ -1098,8 +1104,10 @@ bool SetGameClientResolution(int width, int height, std::wstring& statusText)
     SetWindowPos(g_hWnd, nullptr, windowRect.left, windowRect.top, newWindowWidth, newWindowHeight,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 
-    g_rendererResizeRequested = true;
-    ResizeActiveRenderer();
+    {
+        std::lock_guard<std::mutex> lock(ballConfigMutex);
+        g_rendererResizeRequested = true;
+    }
 
     SaveRememberedGameClientResolution(width, height);
     LogRendererMessage("[BgeRender] bge.event.renderer.resolution.changed " + std::to_string(width) + " " + std::to_string(height));
@@ -1204,8 +1212,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     // Try to create a new instance mutex
     std::wstring mutexName = windowMutexMgr.CreateInstanceMutex();
     if (mutexName.empty()) {
-        // Mutex already exists, another instance is running
-        MessageBox(NULL, L"Another instance is already running.", L"Basic Game Engine", MB_OK | MB_ICONWARNING);
+        MessageBox(NULL, L"Could not create the instance mutex.", L"Basic Game Engine", MB_OK | MB_ICONWARNING);
         return 0;
     }
 
@@ -1313,6 +1320,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         gameThread.join(); // Wait for the game thread to finish
     }
 
+    if (!g_currentWav.empty()) {
+        PlaySoundW(nullptr, nullptr, 0);
+        g_currentWav.clear();
+    }
     ShutdownActiveRenderer();
     // Renderers retain the adapter pointer until they have shut down.
     ShutdownDearImGuiAdapter();
@@ -4018,10 +4029,13 @@ bool ExecuteBgeSoundCommand(const std::vector<std::wstring>& tokens, std::wstrin
             }
             wavCopy = def->wav;
         }
-        // PlaySoundW with SND_MEMORY|SND_ASYNC reads from the buffer
-        // immediately; safe to let wavCopy fall out of scope after the
-        // call. Use SND_NOSTOP=0 so consecutive plays interrupt prior.
-        PlaySoundW(reinterpret_cast<LPCWSTR>(wavCopy.data()), nullptr, SND_MEMORY | SND_ASYNC);
+        // WinMM borrows the bytes until playback finishes or is stopped.
+        std::lock_guard<std::mutex> playback(g_playbackMutex);
+        if (!PlaySoundW(reinterpret_cast<LPCWSTR>(wavCopy.data()), nullptr, SND_MEMORY | SND_ASYNC)) {
+            statusText = L"Sound playback failed: " + id;
+            return false;
+        }
+        g_currentWav.swap(wavCopy);
         statusText = L"Sound played: " + id;
         return true;
     }
@@ -7471,9 +7485,9 @@ void ParseRuntimeArgs()
 
 class CoordLock {
 public:
-    explicit CoordLock(HANDLE handle) : handle_(handle), locked_(false) {
+    explicit CoordLock(HANDLE handle, DWORD timeout = 5000) : handle_(handle), locked_(false) {
         if (handle_) {
-            DWORD result = WaitForSingleObject(handle_, 5000);
+            DWORD result = WaitForSingleObject(handle_, timeout);
             locked_ = (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED);
         }
     }
@@ -9174,7 +9188,7 @@ void ApplyBallStateToRenderer()
     {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
         PersistActiveObjectGroupLocked();
-        animationRunning = g_ballAnimationRunning;
+        animationRunning = g_ballAnimationRunning || g_steppingFrame;
         selectedSlot = g_selectedObjectSlot;
         objectSelectionActive = g_objectSelectionActive;
         objectSlots = g_objectSlots;
@@ -9461,7 +9475,7 @@ void ResizeActiveRenderer()
 void SyncObjectSlotsFromRenderer(const std::array<BgeObjectSlotState, BGE_OBJECT_SLOT_COUNT>& objectSlots)
 {
     std::lock_guard<std::mutex> lock(ballConfigMutex);
-    if (!g_ballAnimationRunning) {
+    if (!g_ballAnimationRunning && !g_steppingFrame) {
         return;
     }
 
@@ -9530,8 +9544,7 @@ void RenderActiveRenderer()
     } else if (g_directX11Renderer) {
         g_directX11Renderer->Render();
     }
-    // Renderer submission/presentation must finish before a UI command can resize it.
-    if (g_dearImGuiAdapter) g_dearImGuiAdapter->DispatchPendingCommands();
+    if (g_dearImGuiAdapter) g_dearImGuiAdapter->PublishSubmittedActions();
 }
 
 float ReadFloatControl(HWND control, float fallback)
@@ -9672,6 +9685,9 @@ void ProcessPendingRendererCommands()
 
     if (switchRequested) {
         InitializeSelectedRenderer(g_hWnd);
+    }
+    if (g_dearImGuiAttachRequested.exchange(false) && !switchRequested) {
+        AttachDearImGuiToActiveRenderer();
     }
     if (stateDirty || switchRequested) {
         ApplyBallStateToRenderer();
@@ -9944,6 +9960,12 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         return true;
     }
 
+    if (command == L"scene" && tokens.size() == 2 && LowerArg(tokens[1]) == L"status" && CurrentProcessOwnsGameLoop()) {
+        LogRuntimeSceneState();
+        statusText = L"Scene state logged";
+        return true;
+    }
+
     if (command == L"resolution" || command == L"render-resolution") {
         if (!CurrentProcessOwnsGameLoop()) {
             statusText = L"Resolution commands run in bge.game-loop";
@@ -10059,12 +10081,11 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
             return false;
         }
         if (!g_dearImGuiAdapter) {
-            InitializeDearImGuiAdapter(g_hWnd);
-            AttachDearImGuiToActiveRenderer();
+            statusText = L"Command UI initialization failed";
+            return false;
         }
         if (action == L"show") {
             g_dearImGuiAttachRequested = true;
-            AttachDearImGuiToActiveRenderer();
             g_dearImGuiAdapter->SetVisible(true);
             ClearBgeVectorShipInputState();
             const std::string rendererName = g_rendererApi.load() == BgeRendererApi::DirectX12 ? "directx12" : "directx11";
@@ -11442,32 +11463,13 @@ bool StepAnimationOneTick(std::wstring& statusText)
         }
 
         g_keyboardFocus = BgeKeyboardFocus::Animation;
-        g_ballAnimationRunning = true;
-        g_rendererStateDirty = true;
+        if (g_pendingSteps >= 120) {
+            statusText = L"Animation step queue full";
+            return false;
+        }
+        ++g_pendingSteps;
     }
-
-    {
-        std::lock_guard<std::mutex> renderLock(gameLoopMutex);
-        ProcessPendingRendererCommands();
-        TickActiveRenderer(BGE_ANIMATION_STEP_MILLISECONDS);
-        RenderActiveRenderer();
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        g_ballAnimationRunning = false;
-        g_rendererStateDirty = true;
-    }
-
-    {
-        std::lock_guard<std::mutex> renderLock(gameLoopMutex);
-        ProcessPendingRendererCommands();
-        RenderActiveRenderer();
-    }
-
-    SyncBallControls();
-    LogRendererMessage("[BouncingBallControls] step-animation ticks=1");
-    statusText = L"Animation stepped one tick";
+    statusText = L"Animation step queued";
     return true;
 }
 
@@ -14010,13 +14012,12 @@ void UpdateCurrentHeartbeat()
     if (now - g_lastHeartbeatTick < 1000) {
         return;
     }
-    g_lastHeartbeatTick = now;
-
-    CoordLock lock(g_coordMutex);
+    CoordLock lock(g_coordMutex, 0);
     if (!lock.locked()) {
         return;
     }
 
+    g_lastHeartbeatTick = now;
     if (g_isController && g_sharedData->controllerPid == g_currentPid) {
         g_sharedData->controllerHeartbeatTick = now;
         PruneStaleWorkersLocked(g_sharedData);
@@ -14051,7 +14052,6 @@ void RequestManagedWorkersClose()
         return;
     }
 
-    g_closeBroadcastSent = true;
     std::vector<DWORD> workerPids;
 
     {
@@ -14069,6 +14069,7 @@ void RequestManagedWorkersClose()
         }
     }
 
+    g_closeBroadcastSent = true;
     for (DWORD pid : workerPids) {
         CloseWindowContext context{ pid, false };
         EnumWindows(CloseWindowForProcessCallback, reinterpret_cast<LPARAM>(&context));
@@ -14106,24 +14107,32 @@ void GameLoop()
             continue;
         }
 
-        {
-            std::lock_guard<std::mutex> lock(gameLoopMutex);
-            ProcessPendingRendererCommands();
-        }
+        ProcessPendingRendererCommands();
 
         if (!DirectXRendererActive() && (!isFocused || GetForegroundWindow() != g_hWnd)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
 
-        std::lock_guard<std::mutex> lock(gameLoopMutex);
-
         QueryPerformanceCounter(&currentTime);
         double deltaTime = (double)(currentTime.QuadPart - previousTime.QuadPart) * 1000.0 / frequency.QuadPart;
         previousTime = currentTime;
 
         if (DirectXRendererActive()) {
-            TickActiveRenderer(deltaTime);
+            {
+                std::lock_guard<std::mutex> lock(ballConfigMutex);
+                if (g_pendingSteps) {
+                    --g_pendingSteps;
+                    g_steppingFrame = true;
+                }
+            }
+            if (g_steppingFrame) ApplyBallStateToRenderer();
+            TickActiveRenderer(g_steppingFrame ? BGE_ANIMATION_STEP_MILLISECONDS : deltaTime);
+            if (g_steppingFrame) {
+                g_steppingFrame = false;
+                ApplyBallStateToRenderer();
+                LogRendererMessage("[BouncingBallControls] step-animation ticks=1");
+            }
             RenderActiveRenderer();
         }
         else if (g_showMutexLine) {
@@ -14145,8 +14154,9 @@ void GameLoop()
             InvalidateRect(g_hWnd, &updateRect, FALSE);
         }
 
-        if (!g_playerRuntimeMode) {
-            statusBarMgr.Update();
+        // Coalesce notifications while the window is busy. Never wait for its pump.
+        if (!g_frameNotificationPending.exchange(true) && !PostMessageW(g_hWnd, BGE_FRAME_READY, 0, 0)) {
+            g_frameNotificationPending = false;
         }
 
         QueryPerformanceCounter(&currentTime);
@@ -14438,6 +14448,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     }
     break;
 
+    case BGE_FRAME_READY:
+        if (g_dearImGuiAdapter) g_dearImGuiAdapter->DispatchSubmittedActions();
+        if (!g_playerRuntimeMode) statusBarMgr.Update();
+        g_frameNotificationPending = false;
+        return 0;
     case WM_APP: // Custom message identifier for tray icon
     {
         if (lParam == WM_RBUTTONDOWN) // Right-click on the tray icon

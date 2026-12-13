@@ -223,13 +223,20 @@ void BgeDearImGuiAdapter::RenderDirectX12(ID3D12GraphicsCommandList* commandList
     }
 }
 
-void BgeDearImGuiAdapter::DispatchPendingCommands()
+void BgeDearImGuiAdapter::PublishSubmittedActions()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& action : pendingActions_) submittedActions_.push_back(std::move(action));
+    pendingActions_.clear();
+}
+
+void BgeDearImGuiAdapter::DispatchSubmittedActions()
 {
     std::vector<PendingAction> actions;
     CommandCallback callback;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        actions.swap(pendingActions_);
+        actions.swap(submittedActions_);
         callback = commandCallback_;
     }
     // Commands may resize the swap chain, rebuild ImGui resources or change renderer.

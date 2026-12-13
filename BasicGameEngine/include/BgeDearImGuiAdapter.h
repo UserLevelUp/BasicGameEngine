@@ -38,7 +38,9 @@ public:
     void RenderDirectX11();
     void RenderDirectX12(ID3D12GraphicsCommandList* commandList);
     // Host calls this only after its renderer has submitted/presented the frame.
-    void DispatchPendingCommands();
+    void PublishSubmittedActions();
+    void DispatchSubmittedActions();
+    void DispatchPendingCommands() { PublishSubmittedActions(); DispatchSubmittedActions(); }
 
 private:
     enum class RendererBackend {
@@ -76,6 +78,7 @@ private:
     CommandCallback commandCallback_;
     DiagnosticCallback diagnosticCallback_;
     std::vector<PendingAction> pendingActions_;
+    std::vector<PendingAction> submittedActions_;
     float lastMouseX_ = -1.0f;
     float lastMouseY_ = -1.0f;
 };

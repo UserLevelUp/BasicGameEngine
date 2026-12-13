@@ -1,0 +1,24 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "runtime",
+  "contract_hash": "contract:bge.studio.runtime:v1",
+  "attempt_id": "runtime-18a9a480",
+  "result_state": "accepted",
+  "result_hash": "tree:18a9a480a1493c5a5b8516bc4845a5c131443aaa",
+  "evidence": {
+    "audio": [
+      "docs/bge.studio.current.md"
+    ],
+    "build": [
+      "docs/bge.studio.current.md"
+    ],
+    "session": [
+      "docs/bge.studio.current.md"
+    ],
+    "step": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}

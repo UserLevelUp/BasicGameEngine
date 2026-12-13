@@ -40,3 +40,7 @@ The initial MSVC 14.52 Debug x64 build hit C1001 in chrono while building STL mo
 | `recur warp show bge.studio` | Check recorded coverage separately from runtime behavior |
 
 The external composition principle is documented here for standalone checkouts. Recur is optional tooling and has no runtime role.
+
+## runtime verification
+
+Debug x64 MSBuild passed with unused standard module builds disabled. `julia tests/studio-live.jl` passed 19 checks. Separate DX11 and DX12 worker sessions each reported one instance. Two steps at 60 units/s moved the object by two units. Resizing and three quiet asynchronous PlaySound requests succeeded and both workers exited cleanly. This checks API success and buffer ownership by inspection, not acoustic output or long-running performance.
