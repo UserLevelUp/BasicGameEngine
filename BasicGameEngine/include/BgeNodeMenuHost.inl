@@ -308,7 +308,12 @@ std::vector<Item> Items() {
     return list;
 }
 
-bool Execute(const Item& item, std::wstring& status) {
+static void CompactResult(bool ok,const std::wstring& message) {
+    if (g_studioVisible) Studio::Hint(message);
+}
+#include "BgeWindowStatus.inl"
+
+static bool Invoke(const Item& item, std::wstring& status) {
     static bool busy = false;
     if (busy) { status = L"Menu action already running"; return false; }
     busy = true;
@@ -323,6 +328,18 @@ bool Execute(const Item& item, std::wstring& status) {
     LogRendererMessage("[bge.ui.menu.opnodes] role="+root->GetName()+" action="+item.id+
                        " result="+(result.ok ? "ok" : "rejected")+" "+result.message);
     return result.ok;
+}
+
+bool Execute(const Item& item, std::wstring& status) {
+    const bool ok=Invoke(item,status);
+    auto text=status.empty()?WidenUtf8(item.label):status;
+    if (item.id.rfind("remote.",0)==0 && !status.empty())
+        text=WidenUtf8(item.label)+L" | "+status;
+    if (ok && (item.id=="project.new" || item.id=="project.settings" ||
+               item.id=="project.open" || item.id=="project.layout") && status.rfind(L"Saved ",0)==0)
+        text=L"Saved "+GameCreator::current.path.filename().wstring();
+    Report(ok,text);
+    return ok;
 }
 
 bool Choose(UINT id) {

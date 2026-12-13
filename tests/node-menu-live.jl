@@ -17,6 +17,7 @@ include("menu-helpers.jl")
             @test sendcmd(h,"select none")
             send(h,0x111,resize.id)
             @test occursin("action=object.resize result=rejected",logtext())
+            @test startswith(statusline(h),"Failed:")
             @test sendcmd(h,"select 1")
             @test sendcmd(h,"menu run object.resize")
             @test action(section(h,"Edit"),"Resize object 1").checked
@@ -67,6 +68,9 @@ end
                 @test count(==("Open Game..."),labels(section(main,"File")))==1
                 add=action(section(main,"Scene"),"Add ball")
                 send(main,0x111,add.id)
+                @test visible(child(main,101))
+                @test occursin("Instances:",statusline(main))
+                @test startswith(statusline(main),"Add ball | Sent to ")
                 @test "Resize object 1" in labels(section(h,"Edit"))
                 resize=action(section(main,"Edit"),"Resize object 1")
                 @test sendcmd(h,"select none")

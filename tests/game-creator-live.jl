@@ -1,6 +1,5 @@
 # trigger: bge.ui.menu.new-game
 include("menu-helpers.jl")
-child(h,id)=ccall((:GetDlgItem,"user32"),HWND,(HWND,Cint),h,id)
 post(h,msg,w=0,l=0)=ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),h,msg,w,l)
 popup(h)=ccall((:GetWindow,"user32"),HWND,(HWND,UInt32),h,6)
 function key(h,k)
@@ -26,11 +25,6 @@ function editor(h)
 end
 function settext(h,s)
     @assert ccall((:SendMessageW,"user32"),Int,(HWND,UInt32,UInt,Cwstring),h,12,0,s)!=0
-end
-function readtext(h)
-    buf=zeros(UInt16,512)
-    n=ccall((:SendMessageW,"user32"),Int,(HWND,UInt32,UInt,Ptr{UInt16}),h,13,512,buf)
-    transcode(String,buf[1:n])
 end
 function capture(h,file)
     haskey(ENV,"BGE_GUIDE_DIR") || return
@@ -88,8 +82,13 @@ end
                 waitfor(()->occursin("BgePlayerRuntime] script=",logtext())) || error(last(logtext(),1800))
                 @test !occursin("BgePlayerRuntime] command-failed",logtext())
                 @test count("DirectX$(renderer)BouncingBallRenderer] initialized",logtext())>=2
+                @test visible(child(h,101))
+                @test occursin("Orbit Rush opened | Enter to play | Players: 1 | DX$renderer",statusline(h))
+                @test all(s->occursin(s,statusline(h)),("FPS:","Instances:","Privilege:"))
+                @test timedwait(()->occursin("Orbit Rush | Ready - Enter to play | DX$renderer",readtext(player)),4)==:ok
                 key(player,13)
                 waitfor(()->occursin("wave=1 layout=NQTWC spawned=5",logtext())) || error(last(logtext(),1800))
+                @test timedwait(()->occursin("Playing | Wave 1 | DX$renderer",readtext(player)),4)==:ok
                 renderer==12 && capture(player,"orbit-play.png")
                 for k in ('D','W','S','A',0x20)
                     key(player,k)
@@ -105,6 +104,7 @@ end
                 player!=C_NULL && post(player,0x10)
                 @test waitfor(()->window(pid)==C_NULL)
             end
+            @test timedwait(()->occursin("Orbit Rush closed | DX$renderer",statusline(h)),4)==:ok
             @test "Play Orbit Rush" in labels(section(h,"Game"))
             modal(h,"Game","Edit Layout...")
             dlg=editor(h)
@@ -115,8 +115,10 @@ end
             end
             @test waitfor(()->occursin("updated",readtext(child(dlg,52008))))
             post(dlg,0x111,52007)
-            @test waitfor(()->occursin("--layout NQTW ",read(file,String)))
+            # ReplaceFileW holds the destination until the modal save finishes.
             @test waitfor(()->enabled(h))
+            @test occursin("--layout NQTW ",read(file,String))
+            @test waitfor(()->occursin("Saved Game-Orbit-Rush.commands",statusline(h)))
             send(h,0x111,action(section(h,"Game"),"Play Orbit Rush").id)
             again=r"player pid=(\d+) layout=NQTW\s"
             waitfor(()->occursin(again,logtext())) || error(last(logtext(),1000))
@@ -143,8 +145,9 @@ end
             @test readtext(child(dlg,52009))==file
             send(child(dlg,52005),0xf5,0)
             post(dlg,0x111,52007)
-            @test waitfor(()->!occursin("ufo create",read(file,String)))
+            # ReplaceFileW holds the destination until the modal save finishes.
             @test waitfor(()->enabled(h))
+            @test !occursin("ufo create",read(file,String))
             modal(h,"Game","Game Settings...")
             dlg=editor(h)
             open(io->println(io,"# external change"),file,"a")

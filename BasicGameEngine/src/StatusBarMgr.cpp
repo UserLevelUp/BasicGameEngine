@@ -23,36 +23,27 @@ void StatusBarMgr::Create(HWND hWndParent, HINSTANCE hInstance)
     }
 }
 
+// consumer: bge.ui.menu.status
+// Only the window thread touches controls. Renderers publish a frame count.
 void StatusBarMgr::Update()
 {
-    // Combine the different parts of the status text: Privilege Status, FPS, Instance Count
-    // Calculate the framerate
+    if (!hStatusBar) return;
     CalculateFramerate();
-
-    // Get the status message and framerate from the StatusBar class
-    std::wstring statusText = statusBar.GetStatus();
-    double fps = statusBar.GetFramerate();
-    wchar_t displayText[256]; // Increase to 256 or an appropriate size
-    swprintf_s(displayText, sizeof(displayText) / sizeof(displayText[0]),
-        L"%s | FPS: %.2f | Instances: %d | Privilege: %s",
-        currentText.c_str(), statusBar.GetFramerate(), instanceCount, privilegeStatus.c_str());
-
-    // Update the text displayed on the status bar
-    UpdateText(displayText);
+    wchar_t fps[48]{};
+    swprintf_s(fps, L" | FPS: %.1f", statusBar.GetFramerate());
+    auto text = currentText.empty() ? std::wstring(L"Ready") : currentText;
+    text += fps;
+    text += L" | Instances: " + std::to_wstring(instanceCount) + L" | Privilege: " + privilegeStatus;
+    UpdateText(text.c_str());
 }
 
 void StatusBarMgr::CalculateFramerate()
 {
-    auto currentTime = std::chrono::steady_clock::now();
-    std::chrono::duration<double, std::milli> elapsed = currentTime - lastFrameTime;
-
-    if (elapsed.count() > 0)
-    {
-        double fps = 1000.0 / elapsed.count();
-        statusBar.SetFramerate(fps);
-    }
-
-    lastFrameTime = currentTime;
+    auto now = std::chrono::steady_clock::now();
+    double seconds = std::chrono::duration<double>(now-lastFrameTime).count();
+    if (seconds < 0.5) return;
+    statusBar.SetFramerate(frames.exchange(0,std::memory_order_relaxed) / seconds);
+    lastFrameTime = now;
 }
 
 void StatusBarMgr::Resize()
@@ -73,7 +64,8 @@ void StatusBarMgr::UpdateText(const wchar_t* text)
 
 void StatusBarMgr::UpdateInstanceCount(int count)
 {
-    instanceCount = count; // Set the new instance count
+    if (instanceCount == count) return;
+    instanceCount = count;
     Update(); // Refresh the status bar text with the new count
 }
 
@@ -85,10 +77,7 @@ HWND StatusBarMgr::GetHandle() const
 void StatusBarMgr::SetStatusText(const std::wstring& text)
 {
     currentText = text;
-    if (hStatusBar)
-    {
-        SendMessage(hStatusBar, SB_SETTEXT, 0, (LPARAM)currentText.c_str());
-    }
+    Update();
 }
 
 std::wstring StatusBarMgr::GetStatusText() const
