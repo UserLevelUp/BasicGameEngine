@@ -89,3 +89,66 @@ end
         end
     end
 end
+
+function click(h,x,y)
+    previous = Ref{NTuple{2,Int32}}()
+    ccall((:GetCursorPos,"user32"),Cint,(Ref{NTuple{2,Int32}},),previous)
+    ccall((:SetWindowPos,"user32"),Cint,(HWND,HWND,Cint,Cint,Cint,Cint,UInt32),h,HWND(typemax(UInt)),10,10,0,0,1)
+    ccall((:SetForegroundWindow,"user32"),Cint,(HWND,),h)
+    point = Ref((Int32(x),Int32(y)))
+    ccall((:ClientToScreen,"user32"),Cint,(HWND,Ref{NTuple{2,Int32}}),h,point)
+    ccall((:SetCursorPos,"user32"),Cint,(Cint,Cint),point[][1],point[][2])
+    sleep(0.2)
+    try
+        if y < 140
+            top = ccall((:WindowFromPoint,"user32"),HWND,(NTuple{2,Int32},),point[])
+            @assert top == h "Studio is obscured"
+        end
+        for (msg,buttons) in [(0x200,0),(0x201,1),(0x202,0)]
+            ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),h,msg,buttons,x+(y<<16))
+            sleep(0.12)
+        end
+    finally
+        ccall((:SetWindowPos,"user32"),Cint,(HWND,HWND,Cint,Cint,Cint,Cint,UInt32),h,HWND(typemax(UInt)-1),0,0,0,0,3)
+        ccall((:SetCursorPos,"user32"),Cint,(Cint,Cint),previous[][1],previous[][2])
+    end
+end
+@testset "Studio path and independent player" begin
+    worker("dx11";extra=["--studio"]) do h,session,logtext,dir
+        @test waitfor(() -> occursin("id=studio.points min=",logtext()))
+        @test !sendcmd(h,"opnode studio link")
+        bounds = match(r"id=studio.points min=(\d+),(\d+) max=(\d+),(\d+)",logtext())
+        x,y,x2,y2 = parse.(Int,bounds.captures)
+        click(h,(x+x2)÷2,(y+y2)÷2)
+        @test occursin("id=points command=opnode studio points result=ok",logtext())
+        click(h,230,300)
+        click(h,640,430)
+        @test occursin("bge.event.map.node.added point-2",logtext())
+        @test sendcmd(h,"opnode studio link")
+        click(h,230,300)
+        click(h,640,430)
+        @test occursin("bge.event.map.path.added point-1 point-2",logtext())
+        @test sendcmd(h,"opnode studio points")
+        click(h,400,500)
+        @test sendcmd(h,"opnode studio save")
+        map = read(only(filter(p->endswith(p,".intimap"),readdir(joinpath(dir,"authoring");join=true))),String)
+        @test occursin("path point-1 point-2",map) && occursin("point-3",map)
+        @test sendcmd(h,"opnode studio rocks")
+        pid = parse(UInt32,match(r"\[Studio\] player pid=(\d+)",logtext()).captures[1])
+        try
+            @test waitfor(() -> occursin("title-screen create --text ASTEROIDS",logtext()) && window(pid) != C_NULL)
+            @test !occursin("[BgePlayerRuntime] command-failed",logtext())
+            ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),window(pid),0x100,13,0)
+            @test waitfor(() -> occursin("StartOrRestartSpaceRocksGameLocked",logtext()))
+            @test instance_count(session) == 1
+        finally
+            player = window(pid)
+            player != C_NULL && ccall((:PostMessageW,"user32"),Cint,(HWND,UInt32,UInt,Int),player,0x10,0,0)
+            @test waitfor(() -> window(pid) == C_NULL)
+        end
+        @test sendcmd(h,"opnode studio advanced")
+        if !occursin("bge.event.map.path.added",logtext())
+            println(last(logtext(),1600))
+        end
+    end
+end

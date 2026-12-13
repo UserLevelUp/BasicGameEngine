@@ -177,6 +177,7 @@
     <ClInclude Include="include\WindowMutex.h" />
     <ClInclude Include="include\WindowMutexMgr.h" />
     <ClInclude Include="include\BgeHierarchy.h" />
+    <ClInclude Include="include\BgeStudio.inl" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\AsteroidGameModule.cpp" />

@@ -1,0 +1,21 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio",
+  "slice_id": "workspace",
+  "contract_hash": "contract:bge.studio.workspace:v1",
+  "attempt_id": "workspace-7e22b513",
+  "result_state": "accepted",
+  "result_hash": "tree:7e22b5135482e6efd90009c947d9d06af703a1d8",
+  "evidence": {
+    "build": [
+      "docs/bge.studio.current.md"
+    ],
+    "pathing": [
+      "docs/bge.studio.current.md"
+    ],
+    "space_rocks": [
+      "docs/bge.studio.current.md"
+    ]
+  },
+  "reason": null
+}
