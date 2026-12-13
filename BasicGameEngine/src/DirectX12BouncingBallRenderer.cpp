@@ -97,6 +97,8 @@ void DirectX12BouncingBallRenderer::Shutdown()
     }
 
     fence_.Reset();
+    previewDepth_.Reset();
+    previewPipeline_.Reset(); previewHeap_.Reset();
     vertexBuffer_.Reset();
     commandList_.Reset();
     pipelineState_.Reset();
@@ -129,6 +131,7 @@ void DirectX12BouncingBallRenderer::Resize()
     }
     for (auto& target : renderTargets_) target.Reset();
 
+    previewDepth_.Reset();
     HRESULT result = swapChain_->ResizeBuffers(FrameCount, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
     if (FAILED(result)) {
         SetError(L"IDXGISwapChain3::ResizeBuffers", result);
@@ -176,7 +179,7 @@ void DirectX12BouncingBallRenderer::Tick(double deltaMilliseconds)
     BgeUpdateCollisionFlags(slots_);
 }
 
-void DirectX12BouncingBallRenderer::Render()
+void DirectX12BouncingBallRenderer::Render(const BgeMeshPreview* preview)
 {
     if (!initialized_ || !commandList_ || !vertexBufferData_) {
         return;
@@ -184,23 +187,29 @@ void DirectX12BouncingBallRenderer::Render()
 
     int vertexCount = 0;
     BgeColorVertex* vertices = reinterpret_cast<BgeColorVertex*>(vertexBufferData_);
-    for (const auto& vertex : backgroundVertices_) {
-        if (vertexCount >= kMaxVertexCount) break;
-        vertices[vertexCount++] = vertex;
-    }
+    const bool drawPreview = preview && PreparePreview();
+    if (drawPreview) {
+        static_assert(sizeof(BgeMeshPreview) <= sizeof(BgeColorVertex) * kMaxVertexCount);
+        std::memcpy(vertices, preview, sizeof(*preview));
+    } else {
+        for (const auto& vertex : backgroundVertices_) {
+            if (vertexCount >= kMaxVertexCount) break;
+            vertices[vertexCount++] = vertex;
+        }
 
-    // Module-emitted 2D scene geometry (paths, trail dots, etc.).
-    // Drawn after the background mesh and before object slots so the
-    // 10 object slots stay on top. Engine-neutral channel: any module
-    // can paint arbitrary 2D geometry without consuming object slots.
-    for (const auto& vertex : sceneGeometryVertices_) {
-        if (vertexCount >= kMaxVertexCount) break;
-        vertices[vertexCount++] = vertex;
-    }
+        // Module-emitted 2D scene geometry (paths, trail dots, etc.).
+        // Drawn after the background mesh and before object slots so the
+        // 10 object slots stay on top. Engine-neutral channel: any module
+        // can paint arbitrary 2D geometry without consuming object slots.
+        for (const auto& vertex : sceneGeometryVertices_) {
+            if (vertexCount >= kMaxVertexCount) break;
+            vertices[vertexCount++] = vertex;
+        }
 
-    int ballVertexCount = 0;
-    BuildBallVertices(vertices + vertexCount, ballVertexCount);
-    vertexCount += ballVertexCount;
+        int ballVertexCount = 0;
+        BuildBallVertices(vertices + vertexCount, ballVertexCount);
+        vertexCount += ballVertexCount;
+    }
 
     HRESULT result = commandAllocators_[frameIndex_]->Reset();
     if (FAILED(result)) {
@@ -235,7 +244,21 @@ void DirectX12BouncingBallRenderer::Render()
 
     commandList_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     commandList_->IASetVertexBuffers(0, 1, &vertexBufferView_);
-    if (vertexCount > 0) {
+    if (drawPreview) {
+        auto depth = previewHeap_->GetCPUDescriptorHandleForHeapStart();
+        commandList_->OMSetRenderTargets(1,&renderTargetHandle,FALSE,&depth);
+        commandList_->ClearDepthStencilView(depth,D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,nullptr);
+        auto vb = vertexBufferView_;
+        vb.StrideInBytes = sizeof(BgeMeshPreview::Vertex);
+        vb.SizeInBytes = sizeof(preview->vertices);
+        D3D12_INDEX_BUFFER_VIEW ib{vb.BufferLocation+offsetof(BgeMeshPreview,indices),
+                                   sizeof(preview->indices),DXGI_FORMAT_R16_UINT};
+        commandList_->SetPipelineState(previewPipeline_.Get());
+        commandList_->IASetVertexBuffers(0,1,&vb);
+        commandList_->IASetIndexBuffer(&ib);
+        commandList_->DrawIndexedInstanced(36,1,0,0,0);
+        commandList_->OMSetRenderTargets(1,&renderTargetHandle,FALSE,nullptr);
+    } else if (vertexCount > 0) {
         commandList_->DrawInstanced(static_cast<UINT>(vertexCount), 1, 0, 0);
     }
 
@@ -1106,4 +1129,57 @@ UINT DirectX12BouncingBallRenderer::ClientHeight() const
         return 1;
     }
     return static_cast<UINT>((std::max)(rect.bottom - rect.top, 1L));
+}
+bool DirectX12BouncingBallRenderer::PreparePreview()
+{
+    if (!previewPipeline_) {
+        Microsoft::WRL::ComPtr<ID3DBlob> vs,ps;
+        if (!BgeCompilePreview(&vs,&ps)) return false;
+        const D3D12_INPUT_ELEMENT_DESC layout[] = {
+            {"POSITION",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+            {"COLOR",0,DXGI_FORMAT_R32G32B32_FLOAT,0,16,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,28,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}
+        };
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+        p.InputLayout = {layout,3};
+        p.pRootSignature = rootSignature_.Get();
+        p.VS = {vs->GetBufferPointer(),vs->GetBufferSize()};
+        p.PS = {ps->GetBufferPointer(),ps->GetBufferSize()};
+        p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        p.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        p.RasterizerState.DepthClipEnable = TRUE;
+        p.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        p.DepthStencilState.DepthEnable = TRUE;
+        p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        p.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        p.SampleMask = UINT_MAX;
+        p.SampleDesc.Count = 1;
+        p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        p.NumRenderTargets = 1;
+        p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (FAILED(device_->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&previewPipeline_)))) return false;
+    }
+    if (!previewDepth_) {
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};
+        heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+        heap.NumDescriptors = 1;
+        if (!previewHeap_ && FAILED(device_->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&previewHeap_)))) return false;
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        d.Width = static_cast<UINT>(viewport_.Width);
+        d.Height = static_cast<UINT>(viewport_.Height);
+        d.MipLevels = d.DepthOrArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_D32_FLOAT;
+        d.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        D3D12_HEAP_PROPERTIES props{};
+        props.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = d.Format;
+        clear.DepthStencil.Depth = 1.f;
+        if (FAILED(device_->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&d,
+                D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&previewDepth_)))) return false;
+        device_->CreateDepthStencilView(previewDepth_.Get(),nullptr,previewHeap_->GetCPUDescriptorHandleForHeapStart());
+    }
+    return true;
 }

@@ -5,6 +5,7 @@
 #include <vector>
 #include "BgeScenePrimitives.h"
 #include "DirectXIncludes.h"
+#include "BgeMeshPreview.h"
 
 class BgeDearImGuiAdapter;
 
@@ -20,7 +21,7 @@ public:
     void Shutdown();
     void Resize();
     void Tick(double deltaMilliseconds);
-    void Render();
+    void Render(const BgeMeshPreview* preview = nullptr);
     void AddBall();
     void SetAnimationRunning(bool running);
     void SetInitialVelocity(float velocityX, float velocityY);
@@ -40,6 +41,11 @@ public:
     const std::wstring& LastError() const { return lastError_; }
 
 private:
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> previewDepth_;
+    Microsoft::WRL::ComPtr<ID3D11VertexShader> previewVS_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> previewPS_;
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> previewLayout_;
+    bool PreparePreview();
     struct SpriteVertex {
         float x;
         float y;

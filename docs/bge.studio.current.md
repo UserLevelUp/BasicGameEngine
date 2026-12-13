@@ -74,3 +74,7 @@ Debug x64 and 79 Julia checks passed. Two sessions on DX11 and DX12 maintained d
 ## panels verification
 
 Debug x64 built and 100 Julia checks passed. The editor changed color, detached, committed from another process and docked twice, preserving the revision and returning keyboard focus. Tested Dock and ordinary window close. Per-monitor DPI handlers are in place. Physical mixed-DPI monitor changes have not been verified and remain an integration check. Material replaces Cancel on the toolbar. Escape cancels placement.
+
+## scene verification
+
+Debug x64 and 124 Julia checks passed. Foreground client pixel samples on both backends returned 0x98 red on the near face, exceeding the far-face maximum of 0x57. Verified the procedural checker, a changed color and transform, and a resize. The Studio status line now includes renderer, frame rate, PID and material revision. No throughput target was asserted.

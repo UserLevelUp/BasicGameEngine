@@ -325,10 +325,14 @@ void BgeDearImGuiAdapter::DrawSpikeSurface()
         ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(36,61,84,255));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(37,104,132,255));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,5);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(16,10));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,5));
         ImGui::Begin("##studio",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
         const bool wide = width >= 720;
-        if (wide) ImGui::TextColored(ImVec4(.42f,.87f,.94f,1),"%s",model.title.c_str());
+        if (wide) {
+            ImGui::TextColored(ImVec4(.42f,.87f,.94f,1),"%s",model.title.c_str());
+            ImGui::SameLine(142);
+        }
+        ImGui::TextColored(ImVec4(.68f,.79f,.89f,1),"%s",model.studioStatus.c_str());
         ImGui::Spacing();
         const int columns = wide ? 6 : 3;
         const float cell = (ImGui::GetContentRegionAvail().x - (columns-1)*ImGui::GetStyle().ItemSpacing.x) / columns;
@@ -336,7 +340,7 @@ void BgeDearImGuiAdapter::DrawSpikeSurface()
         for (const auto& item : model.actions) {
             if (index++ % columns) ImGui::SameLine();
             ImGui::BeginDisabled(!item.enabled);
-            if (ImGui::Button(item.label.c_str(),ImVec2(cell,columns == 6 ? 34.f : 25.f))) ActivateItem(windowManager_,item.id);
+            if (ImGui::Button(item.label.c_str(),ImVec2(cell,columns == 6 ? 34.f : 22.f))) ActivateItem(windowManager_,item.id);
             ReportItemBounds("studio." + item.id);
             ImGui::EndDisabled();
         }

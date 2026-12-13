@@ -231,3 +231,47 @@ end
         end
     end
 end
+
+function read_surface(h)
+    rect = Ref{NTuple{4,Int32}}()
+    ccall((:GetClientRect,"user32"),Cint,(HWND,Ref{NTuple{4,Int32}}),h,rect)
+    x = round(Int,rect[][3]*.375)
+    y = rect[][4]÷2 + 70
+    # Flip-model swapchains present to the desktop, not the window's GDI backing store.
+    point = Ref((Int32(x),Int32(y)))
+    ccall((:ClientToScreen,"user32"),Cint,(HWND,Ref{NTuple{2,Int32}}),h,point)
+    x,y = point[]
+    @assert ccall((:WindowFromPoint,"user32"),HWND,(NTuple{2,Int32},),point[]) == h
+    dc = ccall((:GetDC,"user32"),HWND,(HWND,),C_NULL)
+    try
+        [ccall((:GetPixel,"gdi32"),UInt32,(HWND,Cint,Cint),dc,x+i,y+j)
+            for i in -36:12:36, j in -36:12:36]
+    finally
+        ccall((:ReleaseDC,"user32"),Cint,(HWND,HWND),C_NULL,dc)
+    end
+end
+@testset "Studio cube" begin
+    for renderer in ["dx11","dx12"]
+        worker(renderer;extra=["--studio"]) do h,session,logtext,dir
+            ccall((:SetWindowPos,"user32"),Cint,(HWND,HWND,Cint,Cint,Cint,Cint,UInt32),h,HWND(typemax(UInt)),10,10,0,0,1)
+            @test sendcmd(h,"opnode studio.material state 1 ff0000 0")
+            @test sendcmd(h,"opnode studio material")
+            sleep(.6)
+            red = read_surface(h)
+            @show renderer red[4,4]
+            @test 140 <= red[4,4] <= 200 # front lit face, far face would be <= 87
+            @test count(c -> c & 0xff > 72 && c >> 8 == 0,red) > 35
+            @test length(unique(red)) > 1
+            @test sendcmd(h,"opnode studio.material state 2 00ff00 60")
+            sleep(.35)
+            green = read_surface(h)
+            @test count(c -> c & 0xff00 >= 68*256 && c & 0xff00ff == 0,green) > 35
+            sleep(.25)
+            @test green != read_surface(h)
+            @test sendcmd(h,"resolution set 800 600")
+            sleep(.4)
+            @test count(c -> c & 0xff00 >= 68*256,read_surface(h)) > 30
+            @test sendcmd(h,"opnode studio material")
+        end
+    end
+end
