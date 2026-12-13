@@ -75,6 +75,9 @@ std::unique_ptr<BgeDearImGuiAdapter> g_dearImGuiAdapter;
 std::shared_ptr<BgeUiWindowMgr> g_uiWindowManager = BgeUiWindowMgr::CreateWorkbench();
 std::shared_ptr<BgeUiThemeMgr> g_uiThemeManager = std::make_shared<BgeUiThemeMgr>();
 std::shared_ptr<BgeUiWindowMgr> g_uiSecondaryWindow;
+bool g_studioRequested = false;
+bool g_studioVisible = false;
+namespace Studio { void Initialize(); void Show(bool); void Hint(const std::wstring&); }
 std::atomic<bool> g_dearImGuiAttachRequested{false};
 
 std::string Narrow(const std::wstring& value);
@@ -1263,6 +1266,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     CreateBallControls(g_hWnd);
     SyncBallControls();
     BootstrapRoleOpNode();
+    Studio::Initialize();
     InitializeSelectedRenderer(g_hWnd);
     ProcessPlayerRuntimeAutomation();
     LogRuntimeSceneState();
@@ -1290,6 +1294,19 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (g_studioRequested && GetAncestor(msg.hwnd, GA_ROOT) == g_hWnd) {
+            if ((msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.wParam == VK_F10) {
+                if (!(msg.lParam & (1LL << 30))) Studio::Show(!g_studioVisible);
+                continue;
+            }
+            if (g_studioVisible && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+                std::wstring status;
+                ExecuteCommandText(L"opnode studio cancel",status);
+                Studio::Hint(status);
+                SetCommandStatus(status);
+                continue;
+            }
+        }
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && HandleEscapeKey(msg.hwnd)) {
             continue;
         }
@@ -6597,7 +6614,7 @@ void ClearAuthorButtons()
 
 void RefreshAuthorButtonStrip()
 {
-    if (g_playerRuntimeMode || g_isController || !CurrentProcessOwnsGameLoop() || !g_hWnd) {
+    if (g_studioVisible || g_playerRuntimeMode || g_isController || !CurrentProcessOwnsGameLoop() || !g_hWnd) {
         return;
     }
 
@@ -7015,6 +7032,7 @@ bool TryHandleAuthorPlacementClick(int x, int y)
                 if (g_authorPlacement.pendingEndpoint.empty()) {
                     g_authorPlacement.pendingEndpoint = pointName;
                     SetCommandStatus(L"Author link start: " + pointName);
+                    if (g_studioVisible) Studio::Hint(pointName + L" selected. Click the second point.");
                     return true;
                 }
 
@@ -7029,6 +7047,7 @@ bool TryHandleAuthorPlacementClick(int x, int y)
                 std::wstring commandStatus;
                 bool ok = ExecuteCommandText(expandedCommand, commandStatus);
 
+                if (g_studioVisible) Studio::Hint(commandStatus);
                 RecordBgeAuthorReceipt(L"bge.event.author.map-link", expandedCommand + (ok ? L"" : L" (failed)"));
                 SetCommandStatus(L"Author link: " + expandedCommand + (commandStatus.empty() ? L"" : L" | " + commandStatus));
                 return true;
@@ -7042,6 +7061,7 @@ bool TryHandleAuthorPlacementClick(int x, int y)
     std::wstring commandStatus;
     bool ok = ExecuteCommandText(expandedCommand, commandStatus);
 
+    if (g_studioVisible) Studio::Hint(commandStatus);
     RecordBgeAuthorReceipt(L"bge.event.author.map-placement", expandedCommand + (ok ? L"" : L" (failed)"));
     SetCommandStatus(L"Author placement: " + expandedCommand + (commandStatus.empty() ? L"" : L" | " + commandStatus));
     if (ok) {
@@ -7149,7 +7169,8 @@ void ParseRuntimeArgs()
 
     for (int i = 1; i < argc; ++i) {
         std::wstring arg = argv[i];
-        if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
+        if (arg == L"--studio") g_studioRequested = true;
+        else if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
             g_playerRuntimeMode = true;
         }
         else if ((arg == L"--game-title" || arg == L"--player-title") && i + 1 < argc) {
@@ -7470,7 +7491,13 @@ void ParseRuntimeArgs()
         }
     }
 
+    if (g_studioRequested && !g_playerRuntimeMode) {
+        g_workerName = L"bge.game-loop";
+        g_workerRoleRequested = true;
+        if (g_sessionCliName.empty()) ApplySessionName(L"studio-" + std::to_wstring(GetCurrentProcessId()));
+    }
     if (g_playerRuntimeMode) {
+        g_studioRequested = false;
         g_workerName = L"bge.game-loop";
         g_workerRoleRequested = true;
         g_launchBasicGameStack = false;
@@ -9781,6 +9808,8 @@ std::wstring JoinCommandTokens(const std::vector<std::wstring>& tokens, size_t f
     return result;
 }
 
+#include "../include/BgeStudio.inl"
+
 void SetCommandStatus(const std::wstring& statusText)
 {
     if (g_commandStatus) {
@@ -9964,7 +9993,7 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
         OpNode::Arguments args;
         for (size_t i = 3; i < tokens.size(); ++i) args.push_back(Narrow(tokens[i]));
         auto result = BgeRoleNodes().Dispatch(Narrow(tokens[1]), Narrow(tokens[2]), args);
-        statusText.assign(result.message.begin(), result.message.end());
+        statusText = WidenUtf8(result.message);
         LogRendererMessage("[BgeOpNode] " + std::string(result.ok ? "ok " : "failed ") + result.message);
         return result.ok;
     }
@@ -13093,6 +13122,7 @@ void CreateBallControls(HWND hWnd)
 
 void LayoutBallControls(HWND hWnd)
 {
+    if (g_studioVisible) return;
     if (g_playerRuntimeMode) {
         return;
     }

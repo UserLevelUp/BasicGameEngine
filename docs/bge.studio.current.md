@@ -48,3 +48,15 @@ Debug x64 MSBuild passed with unused standard module builds disabled. `julia tes
 ## opnode verification
 
 Debug x64 built. VSTest filtered to OpNode passed 14/14 including cycle, invalid insert, destruction, duplicate ID, rename and detached dispatch checks. Julia live tests passed 22/22 including inspection of the running worker and refusal of an unavailable target. IDs are process-local and reserved for the session. The hierarchy is owner-thread only.
+
+## Running Studio
+
+From the checkout, build `BasicGameEngine.sln` with Debug x64, then run `BasicGameEngine\x64\Debug\BasicGameEngine.exe --studio`. Keep the IntiGame DLL beside the executable. Launching without the flag preserves the controller.
+
+Choose **Add points** and click twice in the viewport. Choose **Connect** and click those points in order. **Cancel** or Escape stops placement. **Save map** writes a new .intimap under the working directory's authoring folder. The starter uses the repository's sample background. **Space Rocks** opens the existing recipe in another process. Press Enter in that window. **F10** switches between Studio and the advanced controls.
+
+After building, run `julia tests/studio-live.jl` on an interactive desktop. The test briefly positions its own windows over the desktop, moves and restores the pointer, and posts input to its own windows. It plays three quiet tones. Use an idle desktop during the test.
+
+## workspace verification
+
+Debug x64 build and 39 Julia checks passed. Posted a click at the rendered Add points bounds, placed two points, linked them and verified saved path endpoints plus a third point after rearming. The separate player consumed the existing recipe and Enter started a wave. Tests used DX11 for the Studio UI and both backends for worker checks.

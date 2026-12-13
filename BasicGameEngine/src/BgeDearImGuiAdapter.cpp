@@ -158,6 +158,10 @@ bool BgeDearImGuiAdapter::HandleWin32Message(HWND hWnd, UINT message, WPARAM wPa
 
     const bool keyboardMessage = message == WM_KEYDOWN || message == WM_KEYUP || message == WM_CHAR || message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
     const bool mouseMessage = message >= WM_MOUSEFIRST && message <= WM_MOUSELAST;
+    if (compact_) {
+        return (mouseMessage && (io.WantCaptureMouse || (message == WM_LBUTTONDOWN && HIWORD(lParam) < 140)))
+            || (keyboardMessage && io.WantTextInput);
+    }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE) {
         visible_ = false;
         return true;
@@ -293,6 +297,7 @@ void BgeDearImGuiAdapter::BeginFrame()
 void BgeDearImGuiAdapter::SetWindowManager(std::shared_ptr<BgeUiWindowMgr> manager)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    compact_ = manager && manager->Snapshot().compact;
     windowManager_ = std::move(manager);
 }
 
@@ -311,6 +316,38 @@ void BgeDearImGuiAdapter::ActivateItem(const std::shared_ptr<BgeUiWindowMgr>& ow
 
 void BgeDearImGuiAdapter::DrawSpikeSurface()
 {
+    if (compact_) {
+        const auto model = windowManager_->Snapshot();
+        const float width = ImGui::GetIO().DisplaySize.x;
+        ImGui::SetNextWindowPos(ImVec2(0,0));
+        ImGui::SetNextWindowSize(ImVec2(width,140));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(15,23,35,255));
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(36,61,84,255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(37,104,132,255));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,5);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(16,10));
+        ImGui::Begin("##studio",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoSavedSettings);
+        ImGui::TextColored(ImVec4(.42f,.87f,.94f,1),"%s",model.title.c_str());
+        ImGui::Spacing();
+        const int columns = width >= 680 ? 6 : 3;
+        const float cell = (ImGui::GetContentRegionAvail().x - (columns-1)*ImGui::GetStyle().ItemSpacing.x) / columns;
+        int index = 0;
+        for (const auto& item : model.actions) {
+            if (index++ % columns) ImGui::SameLine();
+            ImGui::BeginDisabled(!item.enabled);
+            if (ImGui::Button(item.label.c_str(),ImVec2(cell,columns == 6 ? 34.f : 25.f))) ActivateItem(windowManager_,item.id);
+            ReportItemBounds("studio." + item.id);
+            ImGui::EndDisabled();
+        }
+        ImGui::Spacing();
+        const auto& hint = model.hint.empty() ? model.lastResult.message : model.hint;
+        ImGui::TextWrapped("%s",hint.empty() ?
+            "Place points and connect them, or open Space Rocks in a separate window." : hint.c_str());
+        ImGui::End();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(3);
+        return;
+    }
     DrawWindowSurface(windowManager_, 0);
     float offset = 390;
     for (const auto& owner : additionalWindows_) { DrawWindowSurface(owner, offset); offset += 390; }

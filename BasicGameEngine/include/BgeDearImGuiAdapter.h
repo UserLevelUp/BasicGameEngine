@@ -70,6 +70,7 @@ private:
     mutable std::mutex mutex_;
     bool initialized_ = false;
     bool visible_ = false;
+    bool compact_ = false;
     RendererBackend rendererBackend_ = RendererBackend::None;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> dx12SrvHeap_;
     UINT dx12DescriptorSize_ = 0;

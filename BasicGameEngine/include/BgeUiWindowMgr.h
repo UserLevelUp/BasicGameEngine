@@ -46,6 +46,8 @@ private:
     BgeUiTheme theme_;
 };
 struct BgeUiWindowViewModel {
+    bool compact = false;
+    std::string hint;
     std::string title = "BGE Command UI Spike";
     std::vector<BgeUiActionViewModel> actions;
     std::vector<BgeGlassButtonGroupDescriptor> groups;
@@ -69,6 +71,8 @@ public:
         }
         return model;
     }
+    void SetHint(std::string hint) { std::lock_guard<std::mutex> lock(mutex_); model_.hint = std::move(hint); }
+    void SetCompact(bool value) { std::lock_guard<std::mutex> lock(mutex_); model_.compact = value; }
     void SetTitle(std::string title) { std::lock_guard<std::mutex> lock(mutex_); model_.title = std::move(title); }
     bool Select(const std::string& id) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -127,6 +131,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         request = {};
         ++requestSerial_;
+        model_.hint.clear();
         model_.lastActionId = id;
         const auto it = actions_.find(id);
         if (it == actions_.end() || !it->second.enabled) {
