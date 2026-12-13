@@ -1,0 +1,52 @@
+{
+  "bubble_uuid": "01a2718b-6c52-7c3c-8f6d-a4212faa5904",
+  "current_slice": "dock",
+  "goal": "Control session worker docking, Scene and Inspector panels with feature-gated OpNodes",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #39",
+    "One OpNode edit path for UI and commands",
+    "No edits to game-owned or stale targets",
+    "No windows calls inside ballConfigMutex",
+    "Dock only registered session workers and restore their top-level windows on detach"
+  ],
+  "required_slices": [
+    {
+      "contract_hash": "contract:bge.ui.menu.designer.dock:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "dock"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "dock",
+      "slice_uuid": "01a27198-00db-7afd-a70f-3e8ce4ced96f"
+    },
+    {
+      "contract_hash": "contract:bge.ui.menu.designer.actions:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "actions"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "actions",
+      "slice_uuid": "01a2718b-6c52-78fa-ab6c-d1ed95ff5170"
+    },
+    {
+      "contract_hash": "contract:bge.ui.menu.designer.panels:v1",
+      "depends_on": [
+        "actions"
+      ],
+      "evidence_gates": [
+        "panels"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "panels",
+      "slice_uuid": "01a2718b-6c52-72a0-9034-f2490b45d22c"
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.menu.designer"
+}

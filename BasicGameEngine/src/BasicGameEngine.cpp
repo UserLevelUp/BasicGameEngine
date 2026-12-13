@@ -1223,7 +1223,8 @@ void LaunchBasicGameStack();
 bool EnsureCoordMutex();
 void PruneStaleWorkersLocked(SharedMemoryData* sharedData);
 
-namespace ActiveMenu { void Tick(); }
+namespace ActiveMenu { void Tick(); namespace Dock { bool Focus(int,bool); } }
+namespace Designer { bool Route(MSG&); }
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     _In_opt_ HINSTANCE hPrevInstance,
@@ -1362,6 +1363,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (Designer::Route(msg)) continue;
         if (!g_levelFile.empty() && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
             if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
                 LevelRuntime::key(msg.wParam,msg.message==WM_KEYDOWN);
@@ -8421,6 +8423,15 @@ BOOL CALLBACK FindWindowForProcessCallback(HWND hwnd, LPARAM lParam)
 
 HWND FindWindowForProcess(DWORD pid)
 {
+    // Docked workers are direct controller children, no longer top-level windows.
+    if (g_isController && g_hWnd) {
+        HWND child = nullptr;
+        while ((child=FindWindowExW(g_hWnd,child,szWindowClass,nullptr)) != nullptr) {
+            DWORD childPid=0;
+            GetWindowThreadProcessId(child,&childPid);
+            if (childPid==pid) return child;
+        }
+    }
     FindWindowContext context{ pid, nullptr };
     EnumWindows(FindWindowForProcessCallback, reinterpret_cast<LPARAM>(&context));
     return context.window;
@@ -9158,9 +9169,11 @@ bool InspectWorkerWindowByRole(const std::wstring& role, std::wstring& statusTex
         return false;
     }
 
-    ShowWindow(snapshot.window, SW_SHOWNORMAL);
-    PlaceWorkerWindow(snapshot.window, role);
-    SetForegroundWindow(snapshot.window);
+    if (!ActiveMenu::Dock::Focus(artifactIndex,true)) {
+        ShowWindow(snapshot.window, SW_SHOWNORMAL);
+        PlaceWorkerWindow(snapshot.window, role);
+        SetForegroundWindow(snapshot.window);
+    }
     AddRevealedWorkerRole(role);
     statusText = L"Inspecting " + displayName;
     AddControllerHistory(L"Open window -> " + displayName + L" (" + role + L")", InspectCommandDetail(role));
@@ -9188,8 +9201,10 @@ bool HideWorkerWindowByRole(const std::wstring& role, std::wstring& statusText)
         return false;
     }
 
-    ShowWindow(snapshot.window, SW_HIDE);
-    RemoveRevealedWorkerRole(role);
+    if (!ActiveMenu::Dock::Focus(artifactIndex,false)) {
+        ShowWindow(snapshot.window, SW_HIDE);
+        RemoveRevealedWorkerRole(role);
+    }
     statusText = L"Hidden " + displayName;
     AddControllerHistory(L"Hide -> " + displayName + L" (" + role + L")", HideCommandDetail(role));
 
@@ -13257,6 +13272,7 @@ void CreateControllerControls(HWND hWnd)
 
     CreateControl(hWnd, L"BUTTON", L"Audio", BS_GROUPBOX, 0, 8, 356, 920, 58);
     CreateControllerArtifactRow(hWnd, 5, 382);
+    ActiveMenu::Dock::Init();
 
     if (!g_cliControllerTarget.empty()) {
         int cliTarget = ResolveControllerArtifactIndex(g_cliControllerTarget);
@@ -14566,16 +14582,31 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         ActiveMenu::Populate();
         DrawMenuBar(hWnd);
         return 0;
+    case Designer::reflow:
+        if (g_isController) ActiveMenu::Dock::Layout(ActiveMenu::Dock::active);
+        return 0;
+    case ActiveMenu::Dock::change:
+        return ActiveMenu::Dock::WorkerChange(reinterpret_cast<HWND>(wParam),lParam!=0);
+    case ActiveMenu::Dock::arrange:
+        if (ActiveMenu::Dock::host && GetParent(hWnd)==ActiveMenu::Dock::host) {
+            int width=Designer::Arrange(ActiveMenu::Dock::host,LOWORD(wParam),HIWORD(wParam),LOWORD(lParam),HIWORD(lParam));
+            if (!lParam) ShowWindow(hWnd,SW_HIDE);
+            else SetWindowPos(hWnd,HWND_TOP,LOWORD(wParam),HIWORD(wParam),width,HIWORD(lParam),
+                              SWP_SHOWWINDOW|SWP_NOACTIVATE);
+        }
+        return 0;
     case ActiveMenu::queryMenu:
         return ActiveMenu::Publish(reinterpret_cast<HWND>(wParam)) ? TRUE : FALSE;
     case ActiveMenu::openMessage:
         ActiveMenu::Open(hWnd);
         return 0;
     case WM_CLOSE:
+        if (Designer::window && !g_isController) DestroyWindow(Designer::window);
         if (g_isController && !ConfirmControllerClose(hWnd)) {
             break;
         }
         if (g_isController) {
+            ActiveMenu::Dock::Release();
             RequestManagedWorkersClose();
         }
         DestroyWindow(hWnd);
@@ -14644,7 +14675,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             }
 
             // Resize other components as needed (e.g., taskbar)
-            statusBarMgr.Resize(); // Make sure your TaskBarMgr has a Resize function to handle resizing if needed
+            statusBarMgr.Resize();
+            if (g_isController) ActiveMenu::Dock::Layout(ActiveMenu::Dock::active);
             LayoutBallControls(hWnd);
             {
                 std::lock_guard<std::mutex> lock(ballConfigMutex);
@@ -14671,6 +14703,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     case WM_TIMER:
         if (wParam == 1) {
+            ActiveMenu::Dock::Prune();
             ActiveMenu::RefreshDesktop();
             ActiveMenu::Tick();
         }
@@ -14766,6 +14799,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
         int wmId = LOWORD(wParam);
         if (!lParam && ActiveMenu::Choose(wmId)) return 0;
+        if (lParam && ActiveMenu::Dock::Button(wmId)) return 0;
         if (wmId == IDC_BGE_CONTROLLER_HISTORY && HIWORD(wParam) == LBN_SELCHANGE) {
             UpdateControllerHistoryDetailFromSelection();
             break;

@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.menu.designer",
+  "slice_id": "panels",
+  "contract_hash": "contract:bge.ui.menu.designer.panels:v1",
+  "attempt_id": "panels-18cfc06b7d",
+  "result_state": "accepted",
+  "result_hash": "tree:18cfc06b7d49b7fb0dd833efdad9272c51219ac7",
+  "evidence": {
+    "panels": [
+      "docs/bge.ui.menu.designer.current.md"
+    ]
+  },
+  "reason": null
+}
