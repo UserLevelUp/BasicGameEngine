@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.workspace",
+  "slice_id": "controller",
+  "contract_hash": "contract:bge.ui.workspace.controller:v1",
+  "attempt_id": "controller-e91765b6ac",
+  "result_state": "accepted",
+  "result_hash": "tree:e91765b6acd88e1becd7c87f429fe6a7b744c987",
+  "evidence": {
+    "controller": [
+      "docs/bge.ui.workspace.current.md"
+    ]
+  },
+  "reason": null
+}
