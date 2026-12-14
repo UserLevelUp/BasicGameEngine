@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.shortcuts",
+  "slice_id": "channel",
+  "contract_hash": "contract:bge.ui.shortcuts.channel:v1",
+  "attempt_id": "channel-b1ba613e9f",
+  "result_state": "accepted",
+  "result_hash": "tree:b1ba613e9fbbde6b1674c742fb7d11a9c8370548",
+  "evidence": {
+    "channel": [
+      "docs/bge.ui.shortcuts.current.md"
+    ]
+  },
+  "reason": null
+}
