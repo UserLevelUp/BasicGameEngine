@@ -302,6 +302,18 @@ void Simulation() {
     Command(games, {"rocks.pause","Space Rocks","Pause"}, "asteroid pause", rocks);
     Command(games, {"rocks.resume","Space Rocks","Resume"}, "asteroid resume", rocks);
     Command(games, {"rocks.title","Space Rocks","Title screen"}, "asteroid title", rocks);
+    Command(games, {"rocks.fire","Space Rocks","Fire"}, "asteroid fire", rocks);
+    Command(games, {"rocks.hyper","Space Rocks","Hyperspace"}, "asteroid hyperspace", rocks);
+    Command(games, {"rocks.hud","Space Rocks","HUD"}, "asteroid hud", rocks);
+    Command(games, {"rocks.help","Space Rocks","Controls"}, "asteroid commands", rocks);
+    Add(BgeRoleNodes(),games,{"play.exit","Game","Exit game to editor"},[]()->OpNode::Result{
+        ActivateExclusiveGameModule(BgeActiveGameModule::None,true);
+        std::wstring status;
+        StopAnimationState(status);
+        SyncBallControls();
+        SetFocus(g_hWnd);
+        return {true,"Returned to scene"};
+    },[](Item& i){ i.visible=state.game!=BgeActiveGameModule::None; });
     Command(games, {"inti.title","Inti","Title screen"}, "inti title",
             [](Item& i){ i.visible = state.game == BgeActiveGameModule::Inti; });
     Command(root, {"audio.status","Audio","List sounds"}, "sound status", [](Item& i) {
@@ -496,6 +508,7 @@ void RefreshDesktop() {
     // The same settings file can be changed by a different editor process.
     if (MenuFeatures::changed()) {
         SyncFeatureMenus();
+        Workspace::layout();
         Populate();
         DrawMenuBar(g_hWnd);
     }

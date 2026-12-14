@@ -119,6 +119,7 @@ void Layout(int show) {
         PostMessageW(w,arrange,MAKELONG(x,y),MAKELONG((col+1)*width/span-x,(row+1)*h/rows-y));
         ++j;
     }
+    if(active==home) Workspace::layout();
     InvalidateRect(g_hWnd,nullptr,FALSE);
 }
 void Prune() {

@@ -101,7 +101,7 @@ double speed = 0.1;            // Speed in pixels per millisecond (adjustable)
 
 // Pass A: diagnostic toggles loaded from bge.toml (next to exe).
 // Default true preserves existing behavior if bge.toml is absent.
-bool g_showMutexLine = true;
+bool g_showMutexLine = false; // Optional diagnostic for non-rendering workers.
 
 std::wstring g_bgeSharedMemoryName = L"Local\\BasicGameEngineSharedMemory";
 std::wstring g_bgeCoordMutexName = L"Local\\BasicGameEngineCoordMutex";
@@ -116,7 +116,6 @@ constexpr UINT IDM_BGE_LAUNCH_SAMPLE_TWO = 41007;
 
 constexpr int IDC_BGE_ADD_BALL = 42001;
 constexpr int IDC_BGE_START_ANIMATION = 42002;
-constexpr int IDC_BGE_RENDERER = 42003;
 constexpr int IDC_BGE_VELOCITY_X = 42004;
 constexpr int IDC_BGE_VELOCITY_Y = 42005;
 constexpr int IDC_BGE_APPLY_VECTOR = 42006;
@@ -135,9 +134,6 @@ constexpr int IDC_BGE_COMMAND_EDIT = 42300;
 constexpr int IDC_BGE_RUN_COMMAND = 42301;
 constexpr int IDC_BGE_COMMAND_STATUS = 42302;
 constexpr int IDC_BGE_CONTROLLER_TARGET_BASE = 42400;
-constexpr int IDC_BGE_CONTROLLER_LAUNCH_BASE = 42500;
-constexpr int IDC_BGE_CONTROLLER_INSPECT_BASE = 42600;
-constexpr int IDC_BGE_CONTROLLER_HIDE_BASE = 42700;
 constexpr int IDC_BGE_CONTROLLER_STATUS_BASE = 42800;
 constexpr int IDC_BGE_CONTROLLER_TARGET_LABEL = 42900;
 constexpr int IDC_BGE_CONTROLLER_RUNTIME_STATUS = 42901;
@@ -159,16 +155,6 @@ constexpr int IDC_BGE_ASTEROID_A = 42923;
 constexpr int IDC_BGE_ASTEROID_APPLY_RGBA = 42924;
 constexpr int IDC_BGE_ASTEROID_APPLY_SHAPE = 42925;
 constexpr int IDC_BGE_ASTEROID_STATUS = 42926;
-constexpr int IDC_BGE_ASTEROID_GAME_PRESET = 42927;
-constexpr int IDC_BGE_SELECTED_GAME_COMBO = 42928;
-constexpr int IDC_BGE_ASTEROID_GAME_WORKER = 42930;
-constexpr int IDC_BGE_ASTEROID_FIRE = 42931;
-constexpr int IDC_BGE_ASTEROID_HYPERSPACE = 42932;
-constexpr int IDC_BGE_ASTEROID_PAUSE = 42933;
-constexpr int IDC_BGE_ASTEROID_RESUME = 42934;
-constexpr int IDC_BGE_ASTEROID_TITLE = 42935;
-constexpr int IDC_BGE_ASTEROID_HUD = 42936;
-constexpr int IDC_BGE_ASTEROID_COMMANDS = 42937;
 constexpr int IDC_BGE_OPEN_SPRITE_MANAGER = 42938;
 constexpr int IDC_BGE_SPRITE_MANAGER_STATUS = 42940;
 constexpr int IDC_BGE_SPRITE_MANAGER_LIST = 42941;
@@ -597,7 +583,6 @@ std::wstring g_backgroundImagePath;
 HWND g_addBallButton = nullptr;
 HWND g_startAnimationButton = nullptr;
 HWND g_stopAnimationButton = nullptr;
-HWND g_rendererCombo = nullptr;
 HWND g_objectGroupCombo = nullptr;
 HWND g_addObjectGroupButton = nullptr;
 HWND g_ghostGroupCombo = nullptr;
@@ -605,16 +590,7 @@ HWND g_toggleGhostButton = nullptr;
 HWND g_setPlayerButton = nullptr;
 HWND g_playerStatus = nullptr;
 HWND g_gameHudStatus = nullptr;
-HWND g_asteroidGameWorkerButton = nullptr;
-HWND g_asteroidFireButton = nullptr;
-HWND g_asteroidHyperspaceButton = nullptr;
-HWND g_asteroidPauseButton = nullptr;
-HWND g_asteroidResumeButton = nullptr;
-HWND g_asteroidTitleButton = nullptr;
-HWND g_asteroidHudButton = nullptr;
-HWND g_asteroidCommandsButton = nullptr;
 HWND g_loadBackgroundButton = nullptr;
-HWND g_openMappingButton = nullptr;
 HWND g_openSpriteManagerButton = nullptr;
 HWND g_editModeStatus = nullptr;
 HWND g_velocityXEdit = nullptr;
@@ -628,15 +604,12 @@ HWND g_commandEdit = nullptr;
 HWND g_runCommandButton = nullptr;
 HWND g_commandStatus = nullptr;
 WNDPROC g_commandEditOriginalProc = nullptr;
-std::array<HWND, BGE_OBJECT_SLOT_COUNT> g_objectSlotButtons{};
-std::array<HWND, BGE_OBJECT_SLOT_COUNT> g_soundSlotButtons{};
 HWND g_controllerTargetLabel = nullptr;
 HWND g_controllerRuntimeStatus = nullptr;
 HWND g_controllerHistoryList = nullptr;
 HWND g_controllerHistoryDetail = nullptr;
 HWND g_controllerHistoryWindow = nullptr;
 HWND g_openHistoryButton = nullptr;
-HWND g_loadAsteroidGameButton = nullptr;
 HWND g_controllerHistoryListLabel = nullptr;
 HWND g_controllerHistoryDetailLabel = nullptr;
 HWND g_mappingWindow = nullptr;
@@ -649,7 +622,6 @@ HWND g_asteroidAEdit = nullptr;
 HWND g_asteroidApplyRgbaButton = nullptr;
 HWND g_asteroidApplyShapeButton = nullptr;
 HWND g_asteroidStatus = nullptr;
-HWND g_selectedGameCombo = nullptr;
 HWND g_spriteManagerWindow = nullptr;
 HWND g_spriteManagerStatus = nullptr;
 HWND g_spriteManagerList = nullptr;
@@ -670,9 +642,6 @@ HWND g_spriteRefreshButton = nullptr;
 HWND g_spriteTemplateButton = nullptr;
 std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerTargetButtons{};
 std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerStatusLabels{};
-std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerLaunchButtons{};
-std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerInspectButtons{};
-std::array<HWND, BGE_CONTROLLER_ARTIFACT_COUNT> g_controllerHideButtons{};
 int g_selectedControllerArtifact = 0;
 bool g_hideWorkerWindowsByDefault = true;
 std::wstring g_cliControllerTarget;
@@ -863,12 +832,6 @@ void ShowSpaceRocksTitleScreenLocked();
 std::vector<BgeSceneOverlayText> BuildTitleScreenOverlays(const BgeTitleScreenState& titleScreen, const BgeGameViewport& viewport);
 std::vector<BgeSceneOverlayText> BuildScoreboardOverlays(const BgeScoreboardState& scoreboard, const std::vector<BgeCounterState>& counters, const BgeGameViewport& viewport);
 void ApplySceneOverlayTextToRenderer(const std::vector<BgeSceneOverlayText>& overlays);
-void AddBallFromControls();
-void StartAnimationFromControls();
-void StopAnimationFromControls();
-void ApplyVectorFromControls();
-void ApplyColorFromControls();
-void SwitchRendererFromControls();
 void LoadBackgroundFromDialog();
 void SelectObjectSlotFromControls(int slotIndex);
 void SelectObjectGroupFromControls();
@@ -876,8 +839,6 @@ void AddObjectGroupFromControls();
 void SelectGhostGroupFromControls();
 void ToggleGhostGroupFromControls();
 void SetMainPlayerFromControls();
-void ExecuteAsteroidCommandFromControls(const wchar_t* commandText);
-void ExecuteSelectedGameFromControls();
 void SelectSoundSlotFromControls(int slotIndex);
 void AdvanceSoundSlotLoop();
 std::vector<std::wstring> TokenizeCommandText(const std::wstring& commandText);
@@ -1208,8 +1169,6 @@ void ProcessPlayerRuntimeAutomation();
 void RecordWorkerCommandHistory(const std::wstring& commandText);
 void SelectControllerArtifact(int artifactIndex, bool recordHistory = true);
 void LaunchControllerArtifact(int artifactIndex);
-void InspectControllerArtifact(int artifactIndex);
-void HideControllerArtifact(int artifactIndex);
 void LoadAsteroidGameFromController();
 void ProcessControllerUiAutomation();
 namespace ActiveMenu {
@@ -1224,6 +1183,7 @@ void LaunchBasicGameStack();
 bool EnsureCoordMutex();
 void PruneStaleWorkersLocked(SharedMemoryData* sharedData);
 
+namespace Workspace { void layout(); bool route(const MSG&); }
 namespace ActiveMenu { void Tick(); namespace Dock { bool Focus(int,bool); } }
 namespace Designer { bool Route(MSG&); }
 namespace KinPanel { bool RouteMessage(MSG&); }
@@ -1342,6 +1302,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     ActiveMenu::Attach(g_hWnd);
     Studio::Initialize();
     ActiveMenu::Initialize();
+    Workspace::layout();
     InitializeSelectedRenderer(g_hWnd);
     if (g_fuzzDemoRequested && !g_footfall) {
         std::wstring status;
@@ -1380,7 +1341,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
             if (!(msg.lParam & (1LL << 30))) DesignKeys::Cycle();
             continue;
         }
-        if (Designer::Route(msg) || KinPanel::RouteMessage(msg)) continue;
+        if (Designer::Route(msg) || KinPanel::RouteMessage(msg) || Workspace::route(msg)) continue;
         if (!g_levelFile.empty() && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
             if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
                 LevelRuntime::key(msg.wParam,msg.message==WM_KEYDOWN);
@@ -9795,103 +9756,6 @@ float ReadColorControl(HWND control, float fallback)
     return value / 255.0f;
 }
 
-void AddBallFromControls()
-{
-    if (!CurrentProcessOwnsGameLoop()) {
-        return;
-    }
-
-    bool movedToNextEmptySlot = false;
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        if (g_objectSlots[g_selectedObjectSlot].visible) {
-            int nextSlot = FirstHiddenObjectSlotLocked();
-            if (nextSlot >= 0) {
-                SelectObjectSlotStateLocked(nextSlot);
-                movedToNextEmptySlot = true;
-            }
-        }
-    }
-
-    if (!movedToNextEmptySlot) {
-        ApplyVectorFromControls();
-        ApplyColorFromControls();
-    }
-
-    int addedSlot = 0;
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        AddObjectSlotStateLocked(g_selectedObjectSlot);
-        addedSlot = g_selectedObjectSlot;
-        g_objectSlots[addedSlot].shape = BgeObjectShape::Ball;
-        g_objectSlots[addedSlot].kind = BgeObjectKind::Generic;
-        g_objectSlots[addedSlot].colorA = 1.0f;
-        RefreshSelectedObjectGlobalsLocked();
-        g_rendererStateDirty = true;
-    }
-    SyncBallControls();
-    std::ostringstream message;
-    message << "[BouncingBallControls] add-ball slot=" << (addedSlot + 1) << " renderer=" << RendererApiName();
-    LogRendererMessage(message.str());
-}
-
-void StartAnimationFromControls()
-{
-    std::wstring statusText;
-    StartAnimationState(statusText);
-    SetCommandStatus(statusText);
-}
-
-void StopAnimationFromControls()
-{
-    std::wstring statusText;
-    StopAnimationState(statusText);
-    SetCommandStatus(statusText);
-}
-
-void ApplyVectorFromControls()
-{
-    float velocityX = ReadFloatControl(g_velocityXEdit, g_ballVelocityX);
-    float velocityY = ReadFloatControl(g_velocityYEdit, g_ballVelocityY);
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        ApplyObjectVectorStateLocked(velocityX, velocityY);
-    }
-    std::ostringstream message;
-    message << "[BouncingBallControls] set-vector slot=" << (g_selectedObjectSlot + 1) << " vx=" << velocityX << " vy=" << velocityY;
-    LogRendererMessage(message.str());
-}
-
-void ApplyColorFromControls()
-{
-    float colorR = ReadColorControl(g_colorREdit, g_ballColorR);
-    float colorG = ReadColorControl(g_colorGEdit, g_ballColorG);
-    float colorB = ReadColorControl(g_colorBEdit, g_ballColorB);
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        ApplyObjectColorStateLocked(colorR, colorG, colorB);
-    }
-    std::ostringstream message;
-    message << "[BouncingBallControls] set-color slot=" << (g_selectedObjectSlot + 1) << " r=" << colorR << " g=" << colorG << " b=" << colorB;
-    LogRendererMessage(message.str());
-}
-
-void SwitchRendererFromControls()
-{
-    if (!g_rendererCombo || !CurrentProcessOwnsGameLoop()) {
-        return;
-    }
-
-    LRESULT selection = SendMessageW(g_rendererCombo, CB_GETCURSEL, 0, 0);
-    {
-        std::lock_guard<std::mutex> lock(ballConfigMutex);
-        g_rendererApi.store(selection == 1 ? BgeRendererApi::DirectX12 : BgeRendererApi::DirectX11);
-        g_rendererSwitchRequested = true;
-        g_rendererStateDirty = true;
-    }
-    LogRendererMessage(std::string("[BouncingBallControls] switch-renderer renderer=") + RendererApiName());
-}
-
 void ProcessPendingRendererCommands()
 {
     bool switchRequested = false;
@@ -10163,7 +10027,8 @@ void ExecuteCommandBarInput()
     wchar_t commandText[512]{};
     GetWindowTextW(g_commandEdit, commandText, static_cast<int>(std::size(commandText)));
     std::wstring statusText;
-    if (ExecuteCommandText(commandText, statusText)) {
+    const bool ok=ExecuteCommandText(commandText,statusText);
+    if (ok) {
         RecordWorkerCommandHistory(commandText);
         SendWorkerTelemetry(L"command", commandText, statusText);
         SetWindowTextW(g_commandEdit, L"");
@@ -10172,6 +10037,7 @@ void ExecuteCommandBarInput()
         SendWorkerTelemetry(L"command-failed", commandText, statusText);
     }
     SetCommandStatus(statusText);
+    ActiveMenu::Report(ok,statusText);
 }
 
 bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusText)
@@ -11323,9 +11189,6 @@ bool ExecuteCommandText(const std::wstring& commandText, std::wstring& statusTex
             statusText = L"Use: renderer dx11|dx12";
             return false;
         }
-        if (g_rendererCombo) {
-            SendMessageW(g_rendererCombo, CB_SETCURSEL, g_rendererApi.load() == BgeRendererApi::DirectX12 ? 1 : 0, 0);
-        }
         logCommand(std::string("switch-renderer renderer=") + RendererApiName());
         statusText = L"Renderer set to " + RendererApiArg();
         return true;
@@ -12354,9 +12217,9 @@ std::wstring MappingWindowText()
     text << L"  Collision state is logged with scene state for history/replay workflows\r\n\r\n";
     text << L"Object groups\r\n";
     text << L"  Dropdown: choose the active 10-object group\r\n";
-    text << L"  + button: add a new named group and switch to its next 10 slots\r\n";
+    text << L"  Groups > New group creates a group with 10 slots\r\n";
     text << L"  Key: ~ focuses groups; arrows select previous or next group\r\n";
-    text << L"  Selecting an object by mouse, key, button, or command returns to object focus\r\n";
+    text << L"  Select an object by mouse, key, command or the Motion / Color list to restore object focus\r\n";
     text << L"  Worker command: group add [name] | group select <name|number> | group list\r\n";
     text << L"  Controller command: game-loop: group <subcommand>\r\n\r\n";
     text << L"Ghost group overlay\r\n";
@@ -12365,11 +12228,11 @@ std::wstring MappingWindowText()
     text << L"  Worker command: ghost group <name|number> | ghost on | ghost off\r\n";
     text << L"  Controller command: game-loop: ghost <subcommand>\r\n\r\n";
     text << L"Main player\r\n";
-    text << L"  Button: Set Player marks the selected visible object in the active group\r\n";
+    text << L"  Groups > Set player marks the selected visible object in the active group\r\n";
     text << L"  Worker command: player set [group] <1-10> | player clear | player status\r\n";
     text << L"  Controller command: game-loop: player <subcommand>\r\n\r\n";
     text << L"Asteroid Game mode\r\n";
-    text << L"  Controller button: Asteroid Game\r\n";
+    text << L"  Game > Load Space Rocks\r\n";
     text << L"  Worker command: asteroid game | asteroid-game | game\r\n";
     text << L"  Controller command: asteroid-game | game-loop: asteroid game\r\n";
     text << L"  Component commands: asteroid status | asteroid player set/select | asteroid add/remove | asteroid fire | score | lives | restart\r\n";
@@ -13289,140 +13152,29 @@ LRESULT CALLBACK CommandEditProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM 
     return CallWindowProcW(g_commandEditOriginalProc, hWnd, message, wParam, lParam);
 }
 
-void CreateControllerArtifactRow(HWND hWnd, int artifactIndex, int rowY)
+#include "../include/BgeWorkspace.inl"
+
+void CreateControllerControls(HWND)
 {
-    const BgeControllerArtifactSpec& spec = kControllerArtifacts[artifactIndex];
-    g_controllerTargetButtons[artifactIndex] = CreateControl(hWnd, L"BUTTON", spec.displayName, BS_AUTORADIOBUTTON | WS_TABSTOP, IDC_BGE_CONTROLLER_TARGET_BASE + artifactIndex, 28, rowY, 150, 22);
-    g_controllerStatusLabels[artifactIndex] = CreateControl(hWnd, L"STATIC", L"not running", 0, IDC_BGE_CONTROLLER_STATUS_BASE + artifactIndex, 190, rowY + 3, 410, 20);
-    g_controllerLaunchButtons[artifactIndex] = CreateControl(hWnd, L"BUTTON", L"Launch", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_CONTROLLER_LAUNCH_BASE + artifactIndex, 612, rowY - 1, 64, 24);
-    g_controllerInspectButtons[artifactIndex] = CreateControl(hWnd, L"BUTTON", L"Open", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_CONTROLLER_INSPECT_BASE + artifactIndex, 684, rowY - 1, 66, 24);
-    g_controllerHideButtons[artifactIndex] = CreateControl(hWnd, L"BUTTON", L"Hide", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_CONTROLLER_HIDE_BASE + artifactIndex, 758, rowY - 1, 56, 24);
-}
-
-void CreateControllerControls(HWND hWnd)
-{
-    CreateControl(hWnd, L"STATIC", L"Controller Workspace", 0, 0, 16, 12, 180, 22);
-    g_controllerRuntimeStatus = CreateControl(hWnd, L"STATIC", L"workers=0 | window policy=hide nonvisual", 0, IDC_BGE_CONTROLLER_RUNTIME_STATUS, 210, 14, 560, 20);
-
-    CreateControl(hWnd, L"BUTTON", L"Commands And Automation", BS_GROUPBOX, 0, 8, 42, 920, 78);
-    CreateControl(hWnd, L"STATIC", L"Target", 0, 0, 24, 72, 48, 20);
-    g_controllerTargetLabel = CreateControl(hWnd, L"STATIC", L"Scene And Render / Game Loop", 0, IDC_BGE_CONTROLLER_TARGET_LABEL, 78, 72, 190, 20);
-    CreateControl(hWnd, L"STATIC", L"Cmd", 0, 0, 278, 72, 30, 20);
-    g_commandEdit = CreateControl(hWnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_COMMAND_EDIT, 312, 68, 300, 24);
-    if (g_commandEdit) {
-        g_commandEditOriginalProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_commandEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CommandEditProc)));
-    }
-    g_runCommandButton = CreateControl(hWnd, L"BUTTON", L"Run", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_RUN_COMMAND, 620, 68, 52, 24);
-    g_commandStatus = CreateControl(hWnd, L"STATIC", L"ready", 0, IDC_BGE_COMMAND_STATUS, 684, 72, 118, 20);
-    g_openHistoryButton = CreateControl(hWnd, L"BUTTON", L"History", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OPEN_HISTORY, 812, 68, 94, 24);
-    g_loadAsteroidGameButton = CreateControl(hWnd, L"BUTTON", L"Asteroid Game", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_GAME_PRESET, 684, 94, 118, 22);
-
-    CreateControl(hWnd, L"BUTTON", L"Scene And Render", BS_GROUPBOX, 0, 8, 128, 920, 150);
-    CreateControllerArtifactRow(hWnd, 0, 154);
-    CreateControllerArtifactRow(hWnd, 1, 184);
-    CreateControllerArtifactRow(hWnd, 2, 214);
-    CreateControllerArtifactRow(hWnd, 3, 244);
-
-    CreateControl(hWnd, L"BUTTON", L"Assets", BS_GROUPBOX, 0, 8, 288, 920, 58);
-    CreateControllerArtifactRow(hWnd, 4, 314);
-
-    CreateControl(hWnd, L"BUTTON", L"Audio", BS_GROUPBOX, 0, 8, 356, 920, 58);
-    CreateControllerArtifactRow(hWnd, 5, 382);
+    Workspace::controller();
     ActiveMenu::Dock::Init();
-
     if (!g_cliControllerTarget.empty()) {
         int cliTarget = ResolveControllerArtifactIndex(g_cliControllerTarget);
-        if (cliTarget >= 0) {
-            g_selectedControllerArtifact = cliTarget;
-        }
+        if (cliTarget >= 0) g_selectedControllerArtifact = cliTarget;
     }
     SelectControllerArtifact(g_selectedControllerArtifact, false);
+    Workspace::layout();
     AddControllerHistory(L"Controller UI ready", ControllerBaseCli() + L" --launch-basic-game --ui-target " + QuoteArg(L"Scene And Render") + L" --hide-workers");
 }
 
 void CreateBallControls(HWND hWnd)
 {
-    if (g_playerRuntimeMode) {
-        return;
+    if (g_playerRuntimeMode) return;
+    if (g_isController) CreateControllerControls(hWnd);
+    else {
+        Workspace::worker();
+        LayoutBallControls(hWnd);
     }
-
-    if (g_isController) {
-        CreateControllerControls(hWnd);
-        return;
-    }
-
-    CreateControl(hWnd, L"STATIC", L"Renderer", 0, 0, 8, 8, 54, 20);
-    g_rendererCombo = CreateControl(hWnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_BGE_RENDERER, 66, 5, 112, 120);
-    SendMessageW(g_rendererCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"DirectX 11"));
-    SendMessageW(g_rendererCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"DirectX 12"));
-    SendMessageW(g_rendererCombo, CB_SETCURSEL, g_rendererApi.load() == BgeRendererApi::DirectX12 ? 1 : 0, 0);
-
-    g_addBallButton = CreateControl(hWnd, L"BUTTON", L"Add Ball", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ADD_BALL, 188, 5, 76, 24);
-    g_startAnimationButton = CreateControl(hWnd, L"BUTTON", L"Start", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_START_ANIMATION, 270, 5, 58, 24);
-    g_stopAnimationButton = CreateControl(hWnd, L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_STOP_ANIMATION, 334, 5, 58, 24);
-
-    CreateControl(hWnd, L"STATIC", L"VX", 0, 0, 402, 9, 22, 20);
-    g_velocityXEdit = CreateControl(hWnd, L"EDIT", L"180", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_VELOCITY_X, 428, 5, 58, 24);
-    CreateControl(hWnd, L"STATIC", L"VY", 0, 0, 494, 9, 22, 20);
-    g_velocityYEdit = CreateControl(hWnd, L"EDIT", L"135", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_VELOCITY_Y, 520, 5, 58, 24);
-    g_applyVectorButton = CreateControl(hWnd, L"BUTTON", L"Set Vector", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_APPLY_VECTOR, 586, 5, 86, 24);
-    g_loadBackgroundButton = CreateControl(hWnd, L"BUTTON", L"Background", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_LOAD_BACKGROUND, 680, 5, 96, 24);
-    g_openMappingButton = CreateControl(hWnd, L"BUTTON", L"Mapping", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OPEN_MAPPING, 784, 5, 72, 24);
-    g_openSpriteManagerButton = CreateControl(hWnd, L"BUTTON", L"Sprites", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OPEN_SPRITE_MANAGER, 862, 5, 74, 24);
-    g_editModeStatus = CreateControl(hWnd, L"STATIC", L"Translate 1x", 0, IDC_BGE_EDIT_MODE_STATUS, 944, 9, 80, 20);
-
-    CreateControl(hWnd, L"STATIC", L"Group", 0, 0, 8, 42, 44, 20);
-    g_objectGroupCombo = CreateControl(hWnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_BGE_OBJECT_GROUP_COMBO, 58, 38, 132, 180);
-    g_addObjectGroupButton = CreateControl(hWnd, L"BUTTON", L"+", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ADD_OBJECT_GROUP, 198, 38, 30, 24);
-    CreateControl(hWnd, L"STATIC", L"Ghost", 0, 0, 238, 42, 42, 20);
-    g_ghostGroupCombo = CreateControl(hWnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_BGE_GHOST_GROUP_COMBO, 286, 38, 132, 180);
-    g_toggleGhostButton = CreateControl(hWnd, L"BUTTON", L"Ghost", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_TOGGLE_GHOST, 426, 38, 62, 24);
-    g_setPlayerButton = CreateControl(hWnd, L"BUTTON", L"Set Player", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SET_PLAYER, 496, 38, 86, 24);
-    g_playerStatus = CreateControl(hWnd, L"STATIC", L"Player: none", 0, IDC_BGE_PLAYER_STATUS, 592, 42, 360, 20);
-
-    CreateControl(hWnd, L"STATIC", L"Color RGB", 0, 0, 8, 74, 64, 20);
-    g_colorREdit = CreateControl(hWnd, L"EDIT", L"245", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_COLOR_R, 76, 70, 44, 24);
-    g_colorGEdit = CreateControl(hWnd, L"EDIT", L"87", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_COLOR_G, 126, 70, 44, 24);
-    g_colorBEdit = CreateControl(hWnd, L"EDIT", L"56", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_COLOR_B, 176, 70, 44, 24);
-    g_applyColorButton = CreateControl(hWnd, L"BUTTON", L"Set Color", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_APPLY_COLOR, 228, 70, 82, 24);
-
-    CreateControl(hWnd, L"STATIC", L"Objects", 0, 0, 320, 74, 54, 20);
-    for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
-        wchar_t label[8]{};
-        swprintf_s(label, L"%d", index + 1);
-        g_objectSlotButtons[index] = CreateControl(hWnd, L"BUTTON", label, BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_OBJECT_SLOT_BASE + index, 378 + index * 34, 70, 30, 24);
-    }
-
-    CreateControl(hWnd, L"STATIC", L"Sound", 0, 0, 720, 74, 42, 20);
-    for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
-        wchar_t label[8]{};
-        swprintf_s(label, L"%d", index + 1);
-        g_soundSlotButtons[index] = CreateControl(hWnd, L"BUTTON", label, BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_SOUND_SLOT_BASE + index, 766 + index * 20, 70, 18, 24);
-    }
-
-    CreateControl(hWnd, L"STATIC", L"Cmd", 0, 0, 8, 104, 30, 20);
-    g_commandEdit = CreateControl(hWnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_BGE_COMMAND_EDIT, 42, 100, 260, 24);
-    if (g_commandEdit) {
-        g_commandEditOriginalProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_commandEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CommandEditProc)));
-    }
-    g_runCommandButton = CreateControl(hWnd, L"BUTTON", L"Run", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_RUN_COMMAND, 310, 100, 46, 24);
-    g_selectedGameCombo = CreateControl(hWnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, IDC_BGE_SELECTED_GAME_COMBO, 364, 100, 96, 120);
-    SendMessageW(g_selectedGameCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Basic Balls"));
-    SendMessageW(g_selectedGameCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Asteroids"));
-    SendMessageW(g_selectedGameCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Inti"));
-    SendMessageW(g_selectedGameCombo, CB_SETCURSEL, 0, 0);
-    g_asteroidGameWorkerButton = CreateControl(hWnd, L"BUTTON", L"Game", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_GAME_WORKER, 466, 100, 56, 24);
-    g_asteroidFireButton = CreateControl(hWnd, L"BUTTON", L"Fire", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_FIRE, 528, 100, 48, 24);
-    g_asteroidHyperspaceButton = CreateControl(hWnd, L"BUTTON", L"Hyper", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_HYPERSPACE, 480, 100, 62, 24);
-    g_asteroidPauseButton = CreateControl(hWnd, L"BUTTON", L"Pause", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_PAUSE, 548, 100, 58, 24);
-    g_asteroidResumeButton = CreateControl(hWnd, L"BUTTON", L"Resume", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_RESUME, 612, 100, 70, 24);
-    g_asteroidTitleButton = CreateControl(hWnd, L"BUTTON", L"Title", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_TITLE, 688, 100, 50, 24);
-    g_asteroidHudButton = CreateControl(hWnd, L"BUTTON", L"HUD", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_HUD, 744, 100, 46, 24);
-    g_asteroidCommandsButton = CreateControl(hWnd, L"BUTTON", L"Help", BS_PUSHBUTTON | WS_TABSTOP, IDC_BGE_ASTEROID_COMMANDS, 796, 100, 52, 24);
-    g_commandStatus = CreateControl(hWnd, L"STATIC", L"help", 0, IDC_BGE_COMMAND_STATUS, 856, 104, 116, 20);
-    g_gameHudStatus = CreateControl(hWnd, L"STATIC", L"Game HUD: no module active", 0, IDC_BGE_GAME_HUD_STATUS, 8, 126, 960, 14);
-    UpdateEditModeStatus();
-    LayoutBallControls(hWnd);
 }
 
 void LayoutBallControls(HWND hWnd)
@@ -13431,65 +13183,10 @@ void LayoutBallControls(HWND hWnd)
         if (Studio::materialPanel.window) Studio::materialPanel.Layout(hWnd);
         return;
     }
-    if (g_playerRuntimeMode) {
-        return;
-    }
-
-    if (g_isController) {
-        return;
-    }
-
-    RECT client{};
-    GetClientRect(hWnd, &client);
-    int width = (std::max)(BGE_MIN_WORKER_CLIENT_WIDTH, static_cast<int>(client.right - client.left));
-    int right = width - 8;
-    bool compact = width < 760;
-    bool tiny = width < 560;
-
-    if (g_editModeStatus) {
-        SetWindowPos(g_editModeStatus, nullptr, 872, 9, (std::max)(80, right - 872), 20, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-
-    int y = 100;
-    int gap = 6;
-    int statusWidth = (std::min)(260, (std::max)(116, width / 5));
-    int x = right;
-    auto placeRight = [&](HWND control, int controlWidth, bool visible = true) {
-        if (!control) {
-            return;
-        }
-        ShowWindow(control, visible ? SW_SHOW : SW_HIDE);
-        if (!visible) {
-            return;
-        }
-        x -= controlWidth;
-        SetWindowPos(control, nullptr, x, y, controlWidth, 24, SWP_NOZORDER | SWP_NOACTIVATE);
-        x -= gap;
-    };
-
-    placeRight(g_commandStatus, tiny ? 96 : statusWidth);
-    placeRight(g_asteroidCommandsButton, 52, !compact);
-    placeRight(g_asteroidHudButton, 46, !compact);
-    placeRight(g_asteroidTitleButton, 50, !compact);
-    placeRight(g_asteroidResumeButton, 70, !compact);
-    placeRight(g_asteroidPauseButton, 58, !tiny);
-    placeRight(g_asteroidHyperspaceButton, 62, !tiny);
-    placeRight(g_asteroidFireButton, 48);
-    placeRight(g_asteroidGameWorkerButton, 56);
-    placeRight(g_selectedGameCombo, 96);
-    placeRight(g_runCommandButton, 46);
-
-    if (g_commandEdit) {
-        int editLeft = 42;
-        int editWidth = (std::max)(96, x - editLeft);
-        SetWindowPos(g_commandEdit, nullptr, editLeft, y, editWidth, 24, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-
-    if (g_gameHudStatus) {
-        SetWindowPos(g_gameHudStatus, nullptr, 8, 126, (std::max)(96, width - 16), 14, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-
-    RefreshAuthorButtonStrip();
+    if (g_playerRuntimeMode) return;
+    Workspace::layout();
+    InvalidateRect(hWnd, nullptr, TRUE);
+    if (!g_isController) RefreshAuthorButtonStrip();
 }
 
 void UpdateControllerTargetLabel()
@@ -13499,7 +13196,7 @@ void UpdateControllerTargetLabel()
     }
 
     const BgeControllerArtifactSpec& spec = kControllerArtifacts[g_selectedControllerArtifact];
-    std::wstring label = std::wstring(spec.group) + L" / " + spec.displayName;
+    std::wstring label = L"Send to " + std::wstring(spec.displayName);
     SetWindowTextW(g_controllerTargetLabel, label.c_str());
 }
 
@@ -13512,7 +13209,7 @@ void SelectControllerArtifact(int artifactIndex, bool recordHistory)
     g_selectedControllerArtifact = artifactIndex;
     for (int index = 0; index < BGE_CONTROLLER_ARTIFACT_COUNT; ++index) {
         if (g_controllerTargetButtons[index]) {
-            SendMessageW(g_controllerTargetButtons[index], BM_SETCHECK, index == artifactIndex ? BST_CHECKED : BST_UNCHECKED, 0);
+            InvalidateRect(g_controllerTargetButtons[index], nullptr, FALSE);
         }
     }
     UpdateControllerTargetLabel();
@@ -13530,30 +13227,6 @@ void LaunchControllerArtifact(int artifactIndex)
     SelectControllerArtifact(artifactIndex);
     LaunchWorkerRole(kControllerArtifacts[artifactIndex].role);
     SetCommandStatus(std::wstring(L"Launch requested for ") + kControllerArtifacts[artifactIndex].displayName);
-    SyncControllerControls();
-}
-
-void InspectControllerArtifact(int artifactIndex)
-{
-    if (artifactIndex < 0 || artifactIndex >= BGE_CONTROLLER_ARTIFACT_COUNT) {
-        return;
-    }
-    SelectControllerArtifact(artifactIndex);
-    std::wstring statusText;
-    InspectWorkerWindowByRole(kControllerArtifacts[artifactIndex].role, statusText);
-    SetCommandStatus(statusText);
-    SyncControllerControls();
-}
-
-void HideControllerArtifact(int artifactIndex)
-{
-    if (artifactIndex < 0 || artifactIndex >= BGE_CONTROLLER_ARTIFACT_COUNT) {
-        return;
-    }
-    SelectControllerArtifact(artifactIndex);
-    std::wstring statusText;
-    HideWorkerWindowByRole(kControllerArtifacts[artifactIndex].role, statusText);
-    SetCommandStatus(statusText);
     SyncControllerControls();
 }
 
@@ -13635,35 +13308,20 @@ void SyncControllerControls()
     }
 
     if (g_controllerRuntimeStatus) {
-        std::wstring policy = g_hideWorkerWindowsByDefault ? L"hide nonvisual" : L"show workers";
-        std::wstring status = L"workers=" + std::to_wstring(workerCount) + L" | window policy=" + policy;
-        SetWindowTextW(g_controllerRuntimeStatus, status.c_str());
+        Workspace::caption(g_controllerRuntimeStatus, std::to_wstring(workerCount) +
+            (workerCount == 1 ? L" window running" : L" windows running"));
     }
 
-    for (int artifactIndex = 0; artifactIndex < BGE_CONTROLLER_ARTIFACT_COUNT; ++artifactIndex) {
-        const BgeControllerArtifactSpec& spec = kControllerArtifacts[artifactIndex];
-        WorkerSnapshot snapshot = GetWorkerSnapshot(spec.role);
-        std::wstring statusText;
-        if (snapshot.running) {
-            statusText = L"running pid=" + std::to_wstring(snapshot.pid) + L" | hb=" + std::to_wstring(snapshot.heartbeatAgeMs / 1000) + L"s | " + WindowVisibilityText(snapshot) + L" | " + spec.summary;
-        }
-        else {
-            statusText = std::wstring(L"not running | ") + spec.summary;
-        }
-
-        if (g_controllerStatusLabels[artifactIndex]) {
-            SetWindowTextW(g_controllerStatusLabels[artifactIndex], statusText.c_str());
-        }
-        if (g_controllerLaunchButtons[artifactIndex]) {
-            EnableWindow(g_controllerLaunchButtons[artifactIndex], !snapshot.running);
-        }
-        if (g_controllerInspectButtons[artifactIndex]) {
-            EnableWindow(g_controllerInspectButtons[artifactIndex], snapshot.running && snapshot.window != nullptr);
-        }
-        if (g_controllerHideButtons[artifactIndex]) {
-            EnableWindow(g_controllerHideButtons[artifactIndex], snapshot.running && snapshot.window != nullptr && snapshot.windowVisible);
-        }
+    for (int i=0; i<BGE_CONTROLLER_ARTIFACT_COUNT; ++i) {
+        const auto& spec=kControllerArtifacts[i];
+        auto w=GetWorkerSnapshot(spec.role);
+        Workspace::workers[i]=w;
+        const wchar_t* state=!w.running ? L"Stopped" : !w.window ? L"Starting" :
+            w.heartbeatAgeMs>=5000 ? L"Waiting" : ActiveMenu::Dock::Live(i) ? L"Docked" :
+            w.windowVisible ? L"Open" : L"Hidden";
+        Workspace::caption(g_controllerStatusLabels[i], std::wstring(state)+L"    /    "+spec.summary);
     }
+    Workspace::layout();
 
     SelectControllerArtifact(g_selectedControllerArtifact, false);
     if (g_commandEdit) EnableWindow(g_commandEdit, TRUE);
@@ -13761,7 +13419,7 @@ void ProcessControllerUiAutomation()
     {
         // Snapshot-and-replace: ExecuteControllerCommandText runs user
         // commands that may push more entries into g_pendingControllerCommands
-        // (e.g. the Asteroid Game button enqueues a whole recipe). A
+        // (e.g. Load Space Rocks enqueues a whole recipe). A
         // push_back can reallocate the vector and invalidate the iterator
         // we are holding. Snapshot the queue, retain only the unexecuted
         // tail (commands whose target worker is not yet running), and let
@@ -14019,48 +13677,6 @@ void SetMainPlayerFromControls()
     SetCommandStatus(statusText);
 }
 
-void ExecuteAsteroidCommandFromControls(const wchar_t* commandText)
-{
-    if (!CurrentProcessOwnsGameLoop() || !commandText) {
-        return;
-    }
-
-    std::wstring statusText;
-    ExecuteCommandText(commandText, statusText);
-    SetCommandStatus(statusText);
-    if (g_hWnd) {
-        SetFocus(g_hWnd);
-    }
-}
-
-void ExecuteSelectedGameFromControls()
-{
-    if (!CurrentProcessOwnsGameLoop()) {
-        return;
-    }
-
-    LRESULT selection = g_selectedGameCombo ? SendMessageW(g_selectedGameCombo, CB_GETCURSEL, 0, 0) : 0;
-    if (selection == 0 || selection == CB_ERR) {
-        ActivateExclusiveGameModule(BgeActiveGameModule::None, true);
-        std::wstring statusText;
-        StartAnimationState(statusText);
-        SetCommandStatus(statusText);
-        if (g_hWnd) {
-            SetFocus(g_hWnd);
-        }
-        return;
-    }
-
-    const wchar_t* commandText = selection == 2 ? L"inti game" : L"asteroid game";
-
-    std::wstring statusText;
-    ExecuteCommandText(commandText, statusText);
-    SetCommandStatus(statusText);
-    if (g_hWnd) {
-        SetFocus(g_hWnd);
-    }
-}
-
 void SyncBallControls()
 {
     if (g_isController) {
@@ -14111,93 +13727,28 @@ void SyncBallControls()
     RefreshAsteroidAlphaWindow();
     RefreshSpriteSheetManagerWindow();
 
-    for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
-        wchar_t label[16]{};
-        bool isMainPlayer = mainPlayerGroupIndex == activeGroupIndex && mainPlayerSlot == index;
-        bool isSelected = objectSelectionActive && index == selectedSlotIndex;
-        if (deletedSlots[index]) {
-            swprintf_s(label, L"x%d", index + 1);
-        }
-        else if (isSelected && markedSlots[index]) {
-            swprintf_s(label, L"[D]");
-        }
-        else if (markedSlots[index]) {
-            swprintf_s(label, L"D%d", index + 1);
-        }
-        else if (isSelected && isMainPlayer) {
-            swprintf_s(label, L"[P]");
-        }
-        else if (isSelected) {
-            swprintf_s(label, L"[%d]", index + 1);
-        }
-        else if (isMainPlayer) {
-            swprintf_s(label, L"P%d", index + 1);
-        }
-        else if (visibleSlots[index]) {
-            swprintf_s(label, L"%d*", index + 1);
-        }
-        else {
-            swprintf_s(label, L"%d", index + 1);
-        }
-        if (g_objectSlotButtons[index]) {
-            SetWindowTextW(g_objectSlotButtons[index], label);
+    if (auto list=Workspace::objectList) {
+        SendMessageW(list,CB_RESETCONTENT,0,0);
+        for (int i=0;i<BGE_OBJECT_SLOT_COUNT;++i) {
+            if (deletedSlots[i]) continue;
+            std::wstring label=L"Object "+std::to_wstring(i+1);
+            if (markedSlots[i]) label+=L" (marked)";
+            else if (mainPlayerGroupIndex==activeGroupIndex && mainPlayerSlot==i) label+=L" (player)";
+            else if (!visibleSlots[i]) label+=L" (empty)";
+            auto row=SendMessageW(list,CB_ADDSTRING,0,(LPARAM)label.c_str());
+            if (row>=0) {
+                SendMessageW(list,CB_SETITEMDATA,row,i);
+                if (objectSelectionActive && selectedSlotIndex==i) SendMessageW(list,CB_SETCURSEL,row,0);
+            }
         }
     }
+    if (Workspace::soundList && !SendMessageW(Workspace::soundList,CB_GETDROPPEDSTATE,0,0))
+        SendMessageW(Workspace::soundList, CB_SETCURSEL, g_activeSoundSlot, 0);
 
-    for (int index = 0; index < BGE_OBJECT_SLOT_COUNT; ++index) {
-        wchar_t label[16]{};
-        if (index == g_activeSoundSlot) {
-            swprintf_s(label, L"[%d]", index + 1);
-        }
-        else {
-            swprintf_s(label, L"%d", index + 1);
-        }
-        if (g_soundSlotButtons[index]) {
-            SetWindowTextW(g_soundSlotButtons[index], label);
-        }
-    }
-
-    HWND controls[] = {
-        g_rendererCombo,
-        g_startAnimationButton,
-        g_stopAnimationButton,
-        g_loadBackgroundButton,
-        g_openMappingButton,
-        g_openSpriteManagerButton,
-        g_playerStatus,
-        g_gameHudStatus,
-        g_selectedGameCombo,
-        g_asteroidGameWorkerButton,
-        g_asteroidFireButton,
-        g_asteroidHyperspaceButton,
-        g_asteroidPauseButton,
-        g_asteroidResumeButton,
-        g_asteroidTitleButton,
-        g_asteroidHudButton,
-        g_asteroidCommandsButton,
-        g_commandEdit,
-        g_runCommandButton,
-    };
-    for (size_t index = 0; index < std::size(controls); ++index) {
-        HWND control = controls[index];
-        if (control) EnableWindow(control, enabled);
-    }
-    if (g_commandEdit) EnableWindow(g_commandEdit, commandEnabled);
-    if (g_runCommandButton) EnableWindow(g_runCommandButton, commandEnabled);
-    HWND editorControls[] = {
-        g_addBallButton, g_editModeStatus, g_velocityXEdit, g_velocityYEdit, g_applyVectorButton,
-        g_colorREdit, g_colorGEdit, g_colorBEdit, g_applyColorButton, g_objectGroupCombo,
-        g_addObjectGroupButton, g_ghostGroupCombo, g_toggleGhostButton, g_setPlayerButton
-    };
-    for (HWND control : editorControls) {
-        if (control) EnableWindow(control, editing);
-    }
-    for (HWND control : g_objectSlotButtons) {
-        if (control) EnableWindow(control, editing);
-    }
-    for (HWND control : g_soundSlotButtons) {
-        if (control) EnableWindow(control, soundEnabled);
-    }
+    Workspace::enable(g_commandEdit,commandEnabled);
+    Workspace::enable(g_runCommandButton,commandEnabled);
+    Workspace::enable(Workspace::objectList,editing);
+    Workspace::refresh(true);
     SyncObjectGroupControls();
 }
 
@@ -14635,6 +14186,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
     case WM_APP+86:
         ActiveMenu::SyncFeatureMenus();
+        Workspace::layout();
         ActiveMenu::Populate();
         DrawMenuBar(hWnd);
         return 0;
@@ -14652,6 +14204,29 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                               SWP_SHOWWINDOW|SWP_NOACTIVATE);
         }
         return 0;
+    case WM_ERASEBKGND:
+        if (!CurrentProcessOwnsGameLoop() && !g_playerRuntimeMode) {
+            RECT rc{};
+            GetClientRect(hWnd,&rc);
+            FillRect(reinterpret_cast<HDC>(wParam),&rc,Workspace::theme().backdrop);
+            return 1;
+        }
+        return DefWindowProcW(hWnd,message,wParam,lParam);
+    case WM_DRAWITEM:
+        if (lParam && Workspace::draw(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) return TRUE;
+        return DefWindowProcW(hWnd,message,wParam,lParam);
+    case WM_CTLCOLORSTATIC:
+        if (auto brush=Workspace::tint((HDC)wParam,(HWND)lParam)) return brush;
+        return DefWindowProcW(hWnd,message,wParam,lParam);
+    case WM_GETMINMAXINFO:
+        if (!g_playerRuntimeMode && (g_isController || CurrentProcessOwnsGameLoop())) {
+            auto info=reinterpret_cast<MINMAXINFO*>(lParam);
+            RECT r{0,0,g_isController?545:360,g_isController?510:250};
+            AdjustWindowRectEx(&r,WS_OVERLAPPEDWINDOW,TRUE,0);
+            info->ptMinTrackSize={r.right-r.left,r.bottom-r.top};
+            return 0;
+        }
+        return DefWindowProcW(hWnd,message,wParam,lParam);
     case ActiveMenu::queryMenu:
         return ActiveMenu::Publish(reinterpret_cast<HWND>(wParam)) ? TRUE : FALSE;
     case ActiveMenu::openMessage:
@@ -14762,6 +14337,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_TIMER:
         if (wParam == 1) {
             DesignKeys::Tick();
+            Workspace::refresh();
             ActiveMenu::Dock::Prune();
             ActiveMenu::RefreshDesktop();
             ActiveMenu::Tick();
@@ -14792,15 +14368,19 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hWnd, &ps);
+        if (!g_playerRuntimeMode && (g_isController || !g_showMutexLine)) {
+            FillRect(hdc, &ps.rcPaint, Workspace::theme().backdrop);
+            EndPaint(hWnd, &ps);
+            break;
+        }
 
         // Double buffering to prevent flickering
         HDC hdcMem = CreateCompatibleDC(hdc);
         HBITMAP hbmMem = CreateCompatibleBitmap(hdc, ps.rcPaint.right - ps.rcPaint.left, ps.rcPaint.bottom - ps.rcPaint.top);
         HBITMAP hbmOld = (HBITMAP)SelectObject(hdcMem, hbmMem);
 
-        HBRUSH hbrBkGnd = CreateSolidBrush(RGB(255, 255, 255)); // White background
-        FillRect(hdcMem, &ps.rcPaint, hbrBkGnd);
-        DeleteObject(hbrBkGnd);
+        RECT fill{0,0,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top};
+        FillRect(hdcMem,&fill,Workspace::theme().backdrop);
 
         if (!g_isController && g_showMutexLine) {  // Pass A: gated by bge.toml [show_mutex_line]
             HPEN hPen = CreatePen(PS_SOLID, 2, RGB(255, 0, 0)); // Red line, 2 pixels wide
@@ -14859,24 +14439,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         int wmId = LOWORD(wParam);
         if (!lParam && ActiveMenu::Choose(wmId)) return 0;
         if (lParam && ActiveMenu::Dock::Button(wmId)) return 0;
+        if (lParam && Workspace::click(wmId,HIWORD(wParam))) return 0;
         if (wmId == IDC_BGE_CONTROLLER_HISTORY && HIWORD(wParam) == LBN_SELCHANGE) {
             UpdateControllerHistoryDetailFromSelection();
             break;
         }
         if (wmId >= IDC_BGE_CONTROLLER_TARGET_BASE && wmId < IDC_BGE_CONTROLLER_TARGET_BASE + BGE_CONTROLLER_ARTIFACT_COUNT) {
             SelectControllerArtifact(wmId - IDC_BGE_CONTROLLER_TARGET_BASE);
-            break;
-        }
-        if (wmId >= IDC_BGE_CONTROLLER_LAUNCH_BASE && wmId < IDC_BGE_CONTROLLER_LAUNCH_BASE + BGE_CONTROLLER_ARTIFACT_COUNT) {
-            LaunchControllerArtifact(wmId - IDC_BGE_CONTROLLER_LAUNCH_BASE);
-            break;
-        }
-        if (wmId >= IDC_BGE_CONTROLLER_INSPECT_BASE && wmId < IDC_BGE_CONTROLLER_INSPECT_BASE + BGE_CONTROLLER_ARTIFACT_COUNT) {
-            InspectControllerArtifact(wmId - IDC_BGE_CONTROLLER_INSPECT_BASE);
-            break;
-        }
-        if (wmId >= IDC_BGE_CONTROLLER_HIDE_BASE && wmId < IDC_BGE_CONTROLLER_HIDE_BASE + BGE_CONTROLLER_ARTIFACT_COUNT) {
-            HideControllerArtifact(wmId - IDC_BGE_CONTROLLER_HIDE_BASE);
             break;
         }
         if (wmId == IDC_BGE_OBJECT_GROUP_COMBO && HIWORD(wParam) == CBN_SELCHANGE) {
@@ -14903,15 +14472,18 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         switch (wmId)
         {
         case IDC_BGE_ADD_BALL:
-            AddBallFromControls();
+            Workspace::run(L"scene.add");
+            Workspace::refresh(true);
             break;
 
         case IDC_BGE_START_ANIMATION:
-            StartAnimationFromControls();
+            Workspace::run(L"scene.play");
+            Workspace::refresh(true);
             break;
 
         case IDC_BGE_STOP_ANIMATION:
-            StopAnimationFromControls();
+            Workspace::run(L"scene.stop");
+            Workspace::refresh(true);
             break;
 
         case IDC_BGE_ADD_OBJECT_GROUP:
@@ -14935,11 +14507,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             break;
 
         case IDC_BGE_APPLY_VECTOR:
-            ApplyVectorFromControls();
+            Workspace::apply(false);
             break;
 
         case IDC_BGE_APPLY_COLOR:
-            ApplyColorFromControls();
+            Workspace::apply(true);
             break;
 
         case IDC_BGE_LOAD_BACKGROUND:
@@ -14950,50 +14522,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             ExecuteCommandBarInput();
             break;
 
-        case IDC_BGE_ASTEROID_GAME_WORKER:
-            ExecuteSelectedGameFromControls();
-            break;
-
-        case IDC_BGE_ASTEROID_FIRE:
-            ExecuteAsteroidCommandFromControls(L"asteroid fire");
-            break;
-
-        case IDC_BGE_ASTEROID_HYPERSPACE:
-            ExecuteAsteroidCommandFromControls(L"asteroid hyperspace");
-            break;
-
-        case IDC_BGE_ASTEROID_PAUSE:
-            ExecuteAsteroidCommandFromControls(L"asteroid pause");
-            break;
-
-        case IDC_BGE_ASTEROID_RESUME:
-            ExecuteAsteroidCommandFromControls(L"asteroid resume");
-            break;
-
-        case IDC_BGE_ASTEROID_TITLE:
-            ExecuteAsteroidCommandFromControls(L"asteroid title");
-            break;
-
-        case IDC_BGE_ASTEROID_HUD:
-            ExecuteAsteroidCommandFromControls(L"asteroid hud");
-            break;
-
-        case IDC_BGE_ASTEROID_COMMANDS:
-            ExecuteAsteroidCommandFromControls(L"asteroid commands");
-            break;
-
         case IDC_BGE_OPEN_HISTORY:
             ShowControllerHistoryWindow();
-            break;
-
-        case IDC_BGE_ASTEROID_GAME_PRESET:
-            LoadAsteroidGameFromController();
-            break;
-
-        case IDC_BGE_RENDERER:
-            if (HIWORD(wParam) == CBN_SELCHANGE) {
-                SwitchRendererFromControls();
-            }
             break;
 
         case ID_TRAY_RESTORE:

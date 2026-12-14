@@ -185,6 +185,7 @@
     <ClInclude Include="include\BgeKinematicsHost.inl" />
     <ClInclude Include="include\BgeKinematicsPanel.inl" />
     <ClInclude Include="include\BgeDesignKeys.inl" />
+    <ClInclude Include="include\BgeWorkspace.inl" />
     <ClInclude Include="KinematicsIds.h" />
     <None Include="Kinematics.rc2" />
     <ClInclude Include="include\BgeDock.inl" />

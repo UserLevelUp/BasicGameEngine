@@ -5,7 +5,8 @@ const HWND = Ptr{Cvoid}
 function window(pid)
     h = HWND(0)
     while true
-        h = ccall((:FindWindowExW,"user32"),HWND,(HWND,HWND,HWND,HWND),C_NULL,h,C_NULL,C_NULL)
+        # Ignore Windows input indicator windows owned by the same process.
+        h = ccall((:FindWindowExW,"user32"),HWND,(HWND,HWND,Cwstring,HWND),C_NULL,h,"BASICGAMEENGINE",C_NULL)
         h == C_NULL && return h
         owner = Ref{UInt32}()
         ccall((:GetWindowThreadProcessId,"user32"),UInt32,(HWND,Ref{UInt32}),h,owner)
