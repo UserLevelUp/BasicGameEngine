@@ -331,12 +331,25 @@ namespace Studio {
         }
         if (action.empty()) return panelWanted && msg.message == WM_KEYDOWN && msg.wParam != VK_ESCAPE;
         if (msg.message == WM_KEYUP || (msg.lParam & (1LL<<30))) return true;
-        auto outcome = panel->Activate(action,[](const BgeUiActionViewModel& item) {
+        std::wstring caption;
+        auto outcome = panel->Activate(action,[&](const BgeUiActionViewModel& item) {
+            caption=WidenUtf8(item.label);
             std::wstring status;
             const bool ok = item.target=="local" && ExecuteCommandText(WidenUtf8(item.command),status);
             return BgeUiActionResult{ok ? BgeUiActionState::Succeeded : BgeUiActionState::Failed,Narrow(status)};
         });
         if (outcome.state == BgeUiActionState::Rejected) panel->SetHint("Action unavailable in this view");
+        if (outcome.state == BgeUiActionState::Succeeded) {
+            const auto key=msg.wParam;
+            std::wstring keys=control?L"Ctrl+S":key==VK_F5?L"F5":key==VK_F6?L"F6":
+                key==VK_SPACE?L"Space":key==VK_LEFT?L"Left":key==VK_RIGHT?L"Right":std::wstring(1,wchar_t(key));
+            if (caption.starts_with(keys)) {
+                caption.erase(0,keys.size());
+                caption.erase(0,caption.find_first_not_of(L" "));
+            }
+            if (key==VK_LEFT || key==VK_RIGHT) caption=L"Seek frame "+caption;
+            DesignKeys::Flash(keys,caption,L"Studio   /   F9 changes key display");
+        }
         UpdateTimeline();
         return true;
     }

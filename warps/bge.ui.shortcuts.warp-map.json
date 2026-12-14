@@ -1,0 +1,38 @@
+{
+  "bubble_uuid": "01a271ea-5b01-72a9-9837-8c9321767c2f",
+  "current_slice": "channel",
+  "goal": "Display applied design shortcuts in an independent overlay or floating view",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "Issue #43. Accept handled design gestures only. No raw key streams, typed text or player input.",
+    "Session/PID isolation. Publish outside the simulation lock. Do not steal focus."
+  ],
+  "required_slices": [
+    {
+      "contract_hash": "contract:bge.ui.shortcuts.channel:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "channel"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "channel",
+      "slice_uuid": "01a271ea-5b01-750f-96ee-bea5b43b35aa"
+    },
+    {
+      "contract_hash": "contract:bge.ui.shortcuts.actions:v1",
+      "depends_on": [
+        "channel"
+      ],
+      "evidence_gates": [
+        "actions"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "actions",
+      "slice_uuid": "01a271ea-5b01-76ff-b80c-704ad6a29254"
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.shortcuts"
+}

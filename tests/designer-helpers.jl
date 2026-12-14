@@ -5,6 +5,34 @@ function key(h,k)
     post(h,0x100,UInt(k),1)
     post(h,0x101,UInt(k),1)
 end
+# Supply modifiers only to our isolated test worker. No system input injection.
+function studio_key(h,k,applied; ctrl=false)
+    tid=ccall((:GetWindowThreadProcessId,"user32"),UInt32,(HWND,HWND),h,C_NULL)
+    mine=ccall((:GetCurrentThreadId,"kernel32"),UInt32,())
+    attach(on)=ccall((:AttachThreadInput,"user32"),Cint,(UInt32,UInt32,Cint),mine,tid,on)
+    keys=zeros(UInt8,256)
+    setkeys()=ccall((:SetKeyboardState,"user32"),Cint,(Ptr{UInt8},),keys)
+    @assert attach(1)!=0
+    try
+        ctrl && (keys[0x11+1]=0x80)
+        down(vk)=ccall((:GetKeyState,"user32"),Int16,(Cint,),vk)<0
+        ready()=!down(0x10) && !down(0x12) && down(0x11)==ctrl
+        # On activation, Windows can sync a held Shift from the desktop after
+        # SetKeyboardState. Studio deliberately ignores modified letter keys.
+        @assert waitfor() do
+            @assert setkeys()!=0
+            sleep(.05)
+            ready()
+        end
+        @assert post(h,0x100,UInt(k),1)!=0
+        @assert post(h,0x101,UInt(k),1|(3<<30))!=0
+        @test waitfor(applied)
+    finally
+        fill!(keys,0)
+        setkeys()
+        @assert attach(0)!=0
+    end
+end
 enabled(h)=ccall((:IsWindowEnabled,"user32"),Cint,(HWND,),h)!=0
 function focused(h)
     info=zeros(UInt32,18)
