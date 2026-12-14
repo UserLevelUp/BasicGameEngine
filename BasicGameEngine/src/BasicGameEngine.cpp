@@ -79,6 +79,7 @@ std::shared_ptr<BgeUiThemeMgr> g_uiThemeManager = std::make_shared<BgeUiThemeMgr
 std::shared_ptr<BgeUiWindowMgr> g_uiSecondaryWindow;
 #include "../include/BgeMaterialPanel.h"
 DWORD g_materialHost = 0;
+DWORD g_shortcutHost = 0;
 bool g_studioRequested = false;
 bool g_studioVisible = false;
 namespace Studio { void Initialize(); void Show(bool); void Hint(const std::wstring&); bool Key(const MSG&); }
@@ -1226,6 +1227,13 @@ void PruneStaleWorkersLocked(SharedMemoryData* sharedData);
 namespace ActiveMenu { void Tick(); namespace Dock { bool Focus(int,bool); } }
 namespace Designer { bool Route(MSG&); }
 namespace KinPanel { bool RouteMessage(MSG&); }
+namespace DesignKeys {
+    int Run(DWORD);
+    void Tick();
+    void Cycle();
+    bool Allowed();
+    bool Flash(const std::wstring&,const std::wstring&,const std::wstring&,HWND target=nullptr);
+}
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     _In_opt_ HINSTANCE hPrevInstance,
@@ -1239,6 +1247,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     InitializeObjectSlots();
     LoadConfig();  // Pass A: read bge.toml (toggles diagnostics; defaults preserved if absent)
     ParseRuntimeArgs();
+    if (g_shortcutHost) {
+        if (g_studioRequested) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        return DesignKeys::Run(g_shortcutHost);
+    }
     if (!g_levelFile.empty()) {
         if (!LevelRuntime::load(g_levelFile)) {
             LogRendererMessage("[bge.ui.menu.level] invalid level file");
@@ -1364,6 +1376,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
+        if (msg.message==WM_KEYDOWN && msg.wParam==VK_F9 && !IsEditControl(msg.hwnd) && DesignKeys::Allowed()) {
+            if (!(msg.lParam & (1LL << 30))) DesignKeys::Cycle();
+            continue;
+        }
         if (Designer::Route(msg) || KinPanel::RouteMessage(msg)) continue;
         if (!g_levelFile.empty() && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
             if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
@@ -1387,13 +1403,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
         }
         if (g_studioRequested && GetAncestor(msg.hwnd, GA_ROOT) == g_hWnd) {
             if ((msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && msg.wParam == VK_F10) {
-                if (!(msg.lParam & (1LL << 30))) Studio::Show(!g_studioVisible);
+                if (!(msg.lParam & (1LL << 30))) {
+                    Studio::Show(!g_studioVisible);
+                    DesignKeys::Flash(L"F10",g_studioVisible?L"Compact Studio":L"Advanced controls",L"Studio");
+                }
                 continue;
             }
             if (g_studioVisible && msg.hwnd == g_hWnd && Studio::Key(msg)) continue;
             if (g_studioVisible && msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
                 std::wstring status;
-                ExecuteCommandText(L"opnode studio cancel",status);
+                if (ExecuteCommandText(L"opnode studio cancel",status))
+                    DesignKeys::Flash(L"Esc",L"Cancel placement",L"Studio");
                 Studio::Hint(status);
                 SetCommandStatus(status);
                 continue;
@@ -7343,6 +7363,7 @@ void ParseRuntimeArgs()
         }
         if (arg == L"--studio") g_studioRequested = true;
         else if (arg == L"--material-panel" && i+1 < argc) g_materialHost = wcstoul(argv[++i],nullptr,10);
+        else if (arg == L"--shortcut-panel" && i+1 < argc) g_shortcutHost = wcstoul(argv[++i],nullptr,10);
         else if (arg == L"--player" || arg == L"--game-only" || arg == L"--arcade-runtime") {
             g_playerRuntimeMode = true;
         }
@@ -9991,6 +10012,7 @@ std::wstring JoinCommandTokens(const std::vector<std::wstring>& tokens, size_t f
 }
 
 #include <tuple>
+#include "../include/BgeDesignKeys.inl"
 #include "../include/BgeStudio.inl"
 
 #include "../include/BgeNodeMenuHost.inl"
@@ -11518,6 +11540,7 @@ void UpdateVectorDrag(HWND window, int x, int y, bool release)
     float velocityX = 0.0f;
     float velocityY = 0.0f;
     bool applied = false;
+    bool designDrag = false;
     if (!g_vectorDrag.pending) {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
         const auto& slot = g_objectSlots[target];
@@ -11538,6 +11561,7 @@ void UpdateVectorDrag(HWND window, int x, int y, bool release)
                 }
             }
             ApplyObjectVectorStateLocked(velocityX, velocityY);
+            designDrag = release && !slot.UsesGameplayArrow() && EditorSelectionAvailableLocked();
             applied = true;
         }
     }
@@ -11554,6 +11578,8 @@ void UpdateVectorDrag(HWND window, int x, int y, bool release)
     swprintf_s(value, L"%.0f", velocityY);
     if (g_velocityYEdit) SetWindowTextW(g_velocityYEdit, value);
     if (release) {
+        if (designDrag)
+            DesignKeys::Flash(L"Left drag", L"Change direction and speed", L"Velocity arrow", window);
         std::ostringstream message;
         message << "[BouncingBallControls] drag-vector slot=" << (target + 1) << " vx=" << velocityX << " vy=" << velocityY;
         LogRendererMessage(message.str());
@@ -11584,6 +11610,7 @@ bool SelectObjectSlotFromKeyboard(int slotIndex)
     }
 
     std::wstring statusText;
+    bool selected = false;
     {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
         if (g_objectSlots[slotIndex].isDeleted) {
@@ -11591,10 +11618,14 @@ bool SelectObjectSlotFromKeyboard(int slotIndex)
         }
         else {
             SelectObjectSlotStateLocked(slotIndex);
+            selected = true;
             statusText = L"Selected object " + std::to_wstring(slotIndex + 1);
         }
     }
 
+    if (selected)
+        DesignKeys::Flash(std::to_wstring((slotIndex + 1) % 10), L"Select object " + std::to_wstring(slotIndex + 1),
+                          EditModeName(g_editMode) + L"   /   " + EditRateLabel());
     SyncBallControls();
     SetCommandStatus(statusText);
     std::ostringstream message;
@@ -11865,19 +11896,19 @@ bool HandleEditorShortcutKey(HWND sourceWindow, WPARAM key)
         return false;
     }
 
-    if (key != VK_DELETE && key != L'Z' && key != L'z') return false;
+    if (IsEditControl(sourceWindow) || (key != VK_DELETE && key != L'Z' && key != L'z')) return false;
     {
         std::lock_guard<std::mutex> lock(ballConfigMutex);
         if (GameplayOwnsInputLocked()) return false;
     }
     if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && (key == L'Z' || key == L'z')) {
         std::wstring statusText;
-        UndoLastDeleteAction(statusText);
+        if (UndoLastDeleteAction(statusText)) DesignKeys::Flash(L"Ctrl+Z",L"Undo deletion",L"Scene");
         SetCommandStatus(statusText);
         return true;
     }
 
-    if (key != VK_DELETE || IsEditControl(sourceWindow)) {
+    if (key != VK_DELETE) {
         return false;
     }
 
@@ -11889,6 +11920,7 @@ bool HandleEditorShortcutKey(HWND sourceWindow, WPARAM key)
     }
 
     bool handled = selectionActive ? ToggleSelectedObjectDeleteMark(statusText) : CommitMarkedObjectDeletes(statusText);
+    if (handled) DesignKeys::Flash(L"Delete",selectionActive ? L"Toggle deletion mark" : L"Delete marked objects",L"Scene");
     SetCommandStatus(statusText);
     return handled || !statusText.empty();
 }
@@ -11972,13 +12004,15 @@ bool HandleRendererKeyDown(WPARAM key)
     if (g_editMode == BgeEditMode::Resolution) {
         if (key == L'W' || key == L'D') {
             std::wstring statusText;
-            StepGameClientResolution(1, statusText);
+            if (StepGameClientResolution(1, statusText))
+                DesignKeys::Flash(std::wstring(1,wchar_t(key)),L"Next resolution",L"Display");
             SetCommandStatus(statusText);
             return true;
         }
         if (key == L'A' || key == L'S') {
             std::wstring statusText;
-            StepGameClientResolution(-1, statusText);
+            if (StepGameClientResolution(-1, statusText))
+                DesignKeys::Flash(std::wstring(1,wchar_t(key)),L"Previous resolution",L"Display");
             SetCommandStatus(statusText);
             return true;
         }
@@ -12019,6 +12053,8 @@ bool HandleRendererKeyDown(WPARAM key)
         }
 
         if (handled || !statusText.empty()) {
+            if (handled) DesignKeys::Flash(key==VK_RIGHT?L"Right":std::wstring(1,wchar_t(key)),
+                key=='W'?L"Start":key=='S'?L"Stop":L"Step frame",L"Animation");
             SetCommandStatus(statusText);
             return true;
         }
@@ -12026,23 +12062,30 @@ bool HandleRendererKeyDown(WPARAM key)
 
     if (arrowKey && keyboardFocus == BgeKeyboardFocus::Group) {
         int direction = key == VK_LEFT || key == VK_UP ? -1 : 1;
-        return CycleObjectGroupFromKeyboard(direction);
+        bool ok=CycleObjectGroupFromKeyboard(direction);
+        if (ok) DesignKeys::Flash(key==VK_LEFT?L"Left":key==VK_UP?L"Up":key==VK_DOWN?L"Down":L"Right",
+                                  direction<0?L"Previous group":L"Next group",L"Scene");
+        return ok;
     }
 
     if (key == VK_UP) {
         CycleEditMode(1);
+        DesignKeys::Flash(L"Up",EditModeName(g_editMode),L"W A S D   Adjust object");
         return true;
     }
     if (key == VK_DOWN) {
         CycleEditMode(-1);
+        DesignKeys::Flash(L"Down",EditModeName(g_editMode),L"W A S D   Adjust object");
         return true;
     }
     if (key == VK_LEFT) {
         AdjustEditRate(-1);
+        DesignKeys::Flash(L"Left",L"Step size   "+EditRateLabel(),EditModeName(g_editMode));
         return true;
     }
     if (key == VK_RIGHT) {
         AdjustEditRate(1);
+        DesignKeys::Flash(L"Right",L"Step size   "+EditRateLabel(),EditModeName(g_editMode));
         return true;
     }
 
@@ -12077,6 +12120,13 @@ bool HandleRendererKeyDown(WPARAM key)
         break;
     }
 
+    if (handled) {
+        const wchar_t* action=g_editMode==BgeEditMode::Translate ?
+            (key=='W'?L"Move up":key=='S'?L"Move down":key=='A'?L"Move left":L"Move right"):
+            g_editMode==BgeEditMode::Resize ? (key=='W'||key=='D'?L"Grow":L"Shrink"):
+            (key=='W'?L"Increase speed":key=='S'?L"Decrease speed":key=='A'?L"Turn left":L"Turn right");
+        DesignKeys::Flash(std::wstring(1,wchar_t(key)),action,EditModeName(g_editMode)+L"   /   "+EditRateLabel());
+    }
     if (handled || !statusText.empty()) {
         SetCommandStatus(statusText);
         return true;
@@ -14711,6 +14761,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     case WM_TIMER:
         if (wParam == 1) {
+            DesignKeys::Tick();
             ActiveMenu::Dock::Prune();
             ActiveMenu::RefreshDesktop();
             ActiveMenu::Tick();

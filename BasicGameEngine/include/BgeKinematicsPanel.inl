@@ -1,6 +1,7 @@
 // defines: bge.studio.kinematics.workspace
 // consumer: bge.studio.kinematics.owner
 // consumer: bge.ui.menu.designer.dock
+// consumer: bge.ui.shortcuts.actions
 #include "../KinematicsIds.h"
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
@@ -48,7 +49,7 @@ static void Guide() {
         return;
     }
     if (shown.clip.playing) {
-        Label(IDC_KIN_HINT, L"Playing at 1/6 speed. Pause to edit a pose or select a frame.");
+        Label(IDC_KIN_HINT, L"Playing at 1/6 speed. F6 pauses. F7 steps. F9 changes the key display.");
         return;
     }
     const wchar_t* plane[] = {L"Drag the ankle in view space. Drag the background to orbit.",
@@ -259,7 +260,7 @@ static void Refresh(bool force = false) {
     Guide();
     InvalidateRect(Control(IDC_KIN_VIEW), nullptr, FALSE);
 }
-static void Run(const char* op, Args args) {
+static bool Run(const char* op, Args args) {
     auto r = BgeRoleNodes().Dispatch("kinematics", op, args);
     if (!r.ok)
         Label(IDC_KIN_HINT, WidenUtf8(r.message));
@@ -267,6 +268,7 @@ static void Run(const char* op, Args args) {
         draft = false;
         Refresh(true);
     }
+    return r.ok;
 }
 static Args Header(const char* kind) {
     return {shown.id(), std::to_string(shown.revision), kind};
@@ -304,9 +306,13 @@ static LRESULT CALLBACK Pointer(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, 
                 auto args = Header("ik");
                 for (auto v : {t.x, t.y, t.z})
                     args.push_back(std::to_string(v));
-                Run("pose", args);
-            } else
+                if (Run("pose", args))
+                    DesignKeys::Flash(L"Left drag", L"Move ankle target", L"3D Kinematics", h);
+            } else {
+                if (!move && length(delta) > 1.)
+                    DesignKeys::Flash(L"Left drag", L"Orbit camera", L"3D Kinematics", h);
                 Guide();
+            }
         }
         InvalidateRect(h, nullptr, FALSE);
         return 0;
@@ -447,6 +453,20 @@ bool RouteMessage(MSG& msg) {
         return false;
     if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && drag.kind != Gesture::Idle) {
         StopGesture();
+        DesignKeys::Flash(L"Esc", L"Cancel drag", L"3D Kinematics", window);
+        return true;
+    }
+    if (msg.message == WM_KEYDOWN && !IsEditControl(msg.hwnd) && !draft && shown.frame &&
+        (msg.wParam == VK_F6 || msg.wParam == VK_F7)) {
+        if (!(msg.lParam & (1LL << 30))) {
+            bool step = msg.wParam == VK_F7, play = !shown.clip.playing;
+            if (Run("transport", {step ? "step" : play ? "play" : "pause"}))
+                DesignKeys::Flash(step ? L"F7" : L"F6",
+                                  step   ? L"Step pose"
+                                  : play ? L"Play poses"
+                                         : L"Pause poses",
+                                  L"3D Kinematics", Control(IDC_KIN_VIEW));
+        }
         return true;
     }
     return IsDialogMessageW(window, &msg) != FALSE;

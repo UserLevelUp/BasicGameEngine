@@ -184,6 +184,7 @@
     <ClInclude Include="include\BgeKinematics.h" />
     <ClInclude Include="include\BgeKinematicsHost.inl" />
     <ClInclude Include="include\BgeKinematicsPanel.inl" />
+    <ClInclude Include="include\BgeDesignKeys.inl" />
     <ClInclude Include="KinematicsIds.h" />
     <None Include="Kinematics.rc2" />
     <ClInclude Include="include\BgeDock.inl" />
@@ -196,7 +197,9 @@
     <ClCompile Include="src\BgeScenePrimitives.cpp" />
     <ClCompile Include="src\BgeDearImGuiAdapter.cpp" />
     <ClCompile Include="src\BgeGlassUi.cpp" />
-    <ClCompile Include="src\BasicGameEngine.cpp" />
+    <ClCompile Include="src\BasicGameEngine.cpp">
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="src\BgeHierarchy.cpp" />
     <ClCompile Include="src\DirectX11BouncingBallRenderer.cpp" />
     <ClCompile Include="src\DirectX12BouncingBallRenderer.cpp" />

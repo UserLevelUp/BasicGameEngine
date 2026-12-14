@@ -206,6 +206,7 @@ void Controller() {
 void Simulation() {
     Designer::Register(root);
     KinPanel::Register(root);
+    DesignKeys::Register(root);
     auto scene = Group(root, "Scene");
     Command(scene, {"file.new","File","Begin authoring session"}, "author start Untitled-"+std::to_string(g_currentPid),
             [](Item& i){ i.enabled = !g_authorSessionActive; });

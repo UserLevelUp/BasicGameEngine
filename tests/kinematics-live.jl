@@ -37,8 +37,7 @@ end
             for cmd in ("node add start 0.25 0.25","node add middle 0.75 0.25","node add finish 0.75 0.75","path add start middle","path add middle finish","save before.intimap")
                 @test sendcmd(h,"inti map $cmd")
             end
-            key(h,Int('K'))
-            @test waitfor(()->popup(h)!=h && popup(h)!=C_NULL)
+            studio_key(h,Int('K'),()->popup(h)!=h && popup(h)!=C_NULL)
             dlg=popup(h)
             click(id)=send(child(dlg,id),0xf5,0)
             txt(id)=readtext(child(dlg,id))
