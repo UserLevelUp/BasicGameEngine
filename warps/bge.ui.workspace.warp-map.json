@@ -1,0 +1,35 @@
+{
+  "bubble_uuid": "01a2720c-fc0d-7cb8-bee4-12c6eb45f52a",
+  "current_slice": "controller",
+  "goal": "Make the controller and worker panels task-focused and role-aware",
+  "intelligence_baseline": "host-current",
+  "invariants": ["Issue #45. Respect enabled OpNodes, target roles and the single simulation owner.", "Keep status and command access, DX12 by default, and a clean player viewport."],
+  "required_slices": [
+    {
+      "contract_hash": "contract:bge.ui.workspace.controller:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "controller"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "controller",
+      "slice_uuid": "01a2720c-fc0d-76d1-93ae-82193b70de22"
+    },
+    {
+      "contract_hash": "contract:bge.ui.workspace.tools:v1",
+      "depends_on": [
+        "controller"
+      ],
+      "evidence_gates": [
+        "tools"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "tools",
+      "slice_uuid": "01a2720c-fc0d-7b27-9098-be0ce368c84e"
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.workspace"
+}
