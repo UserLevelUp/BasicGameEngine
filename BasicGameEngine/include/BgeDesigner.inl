@@ -1,3 +1,4 @@
+// defines: bge.ui.panels.inspector
 // defines: bge.ui.menu.designer.actions
 // UI-thread OpNodes. Copy the active group once under the simulation lock.
 // Selection uses a lifetime key. Edits also check the exact inspected values.
@@ -108,6 +109,10 @@ static Scene Read() {
     return view;
 }
 using Values=std::array<std::string,7>;
+static COLORREF Color(const Row& row) {
+    auto byte=[](float v){return int(std::clamp(v,0.f,1.f)*255+.5f);};
+    return RGB(byte(row.color[0]),byte(row.color[1]),byte(row.color[2]));
+}
 static Values Fields(const Row& row) {
     Values out;
     char text[64];
@@ -115,8 +120,8 @@ static Values Fields(const Row& row) {
         auto result=std::to_chars(text,text+sizeof(text),row.numbers[i]);
         out[i].assign(text,result.ptr);
     }
-    auto byte=[](float v){return int(std::clamp(v,0.f,1.f)*255+.5f);};
-    sprintf_s(text,"%02X%02X%02X",byte(row.color[0]),byte(row.color[1]),byte(row.color[2]));
+    auto color=Color(row);
+    sprintf_s(text,"%02X%02X%02X",GetRValue(color),GetGValue(color),GetBValue(color));
     out[5]=text;
     out[6]=arrows[static_cast<unsigned>(row.arrow)];
     return out;
@@ -167,13 +172,9 @@ static Result Select(OpNode&,const Args& args) {
     return {false,"Stale object id"};
 }
 
-static Result Apply(OpNode&,const Args& args) {
-    if(args.size()<3 || args.size()>9) return {false,"Expected id, revision and field=value pairs"};
-    auto scene=Read();
-    auto row=scene.current();
-    if(!scene.editable || scene.playing) return {false,"Stop preview or return to the scene editor first"};
-    if(!row || args[0]!=row->key() || args[1]!=Revision(*row)) return {false,"Object changed. Reload before editing."};
-    Row edit=*row;
+// Local validation and the authoritative OpNode share the same parser.
+// Only Apply can publish a change, after rechecking the live selection.
+static Result Validate(Row& edit,const Args& args) {
     bool used[7]{};
     for(size_t k=2;k<args.size();++k) {
         const auto split=args[k].find('=');
@@ -209,6 +210,18 @@ static Result Apply(OpNode&,const Args& args) {
         if(x<r || y<view.playTop+r || x>view.width-r || y>view.height-r)
             return {false,"Keep the entire ball inside the play area"};
     }
+    return {true,{}};
+}
+static Result Apply(OpNode&,const Args& args) {
+    if(args.size()<3 || args.size()>9) return {false,"Expected id, revision and field=value pairs"};
+    auto scene=Read();
+    auto row=scene.current();
+    if(!scene.editable || scene.playing) return {false,"Stop preview or return to the scene editor first"};
+    if(!row || args[0]!=row->key() || args[1]!=Revision(*row)) return {false,"Object changed. Reload before editing."};
+    Row edit=*row;
+    auto valid=Validate(edit,args);
+    if(!valid.ok) return valid;
+    auto [x,y,r,vx,vy]=edit.numbers;
     {
         std::lock_guard<std::mutex> guard(ballConfigMutex);
         auto& slot=g_objectSlots[row->slot];
@@ -226,7 +239,8 @@ static Result Apply(OpNode&,const Args& args) {
 }
 
 // The panel is a client of the same operations exposed in the command bar.
-static bool syncing=false, dirty=false;
+static bool syncing=false, dirty=false, stale=false, closing=false, warning=false;
+static COLORREF swatch=PanelStyle::face;
 static Scene shown;
 static Args draft;
 static Values base;
@@ -257,32 +271,55 @@ static std::string DisplayCommand() {
 static void Label(int id,const std::wstring& text) {
     SetDlgItemTextW(window,id,text.c_str());
 }
+static void Status(const std::wstring& text,bool warn=false) {
+    warning=warn;
+    Label(IDC_DESIGN_STATUS,text);
+}
 static void Changed() {
     if(syncing) return;
     Label(IDC_DESIGN_COMMAND,WidenUtf8(DisplayCommand()));
     dirty=draft.size()>2;
-    EnableWindow(GetDlgItem(window,IDOK),dirty);
-    EnableWindow(GetDlgItem(window,IDC_DESIGN_SCENE),!dirty);
+    if(!dirty) stale=false;
+    const auto* row=shown.current();
+    Row edit=row?*row:Row{};
+    const auto valid=Validate(edit,draft);
+    swatch=row && valid.ok?Color(edit):PanelStyle::face;
+    InvalidateRect(GetDlgItem(window,IDC_DESIGN_SWATCH),nullptr,FALSE);
+
+    EnableWindow(GetDlgItem(window,IDOK),dirty && valid.ok && !stale);
+    EnableWindow(GetDlgItem(window,IDC_DESIGN_REFRESH),dirty);
+    EnableWindow(GetDlgItem(window,IDC_DESIGN_SCENE),!dirty && shown.editable);
     EnableWindow(GetDlgItem(window,IDC_DESIGN_ADD),!dirty && shown.editable && !shown.playing && shown.rows.size()<BGE_OBJECT_SLOT_COUNT);
     EnableWindow(GetDlgItem(window,IDC_DESIGN_RUN),!dirty && shown.editable && !shown.rows.empty());
     EnableWindow(GetDlgItem(window,IDC_DESIGN_STEP),!dirty && shown.editable && !shown.playing && !shown.rows.empty());
-    if(dirty) Label(IDC_DESIGN_STATUS,L"Apply your changes or choose Reload to discard them.");
+    Label(IDC_DESIGN_REFRESH,closing?L"&Discard":L"Re&load");
+    if(closing) Status(L"Unsaved changes. Discard closes this panel. Keep editing to stay.",true);
+    else if(stale) Status(L"Object changed. Reload to discard this draft and see the current selection.",true);
+    else if(!valid.ok) Status(WidenUtf8(valid.message),true);
+    else if(dirty) Status(L"Unsaved changes. Apply to update the object or Reload to discard.");
+    else if(!shown.editable) Status(L"Read only. The game or another tool controls this scene.");
+    else if(shown.playing) Status(L"Preview running. Stop to edit properties.");
+    else if(!row) Status(L"Select an object or add a ball to get started.");
+    else Status(L"Edit a value, then choose Apply.");
 }
 static void Refresh(bool force=false) {
     auto next=Read();
     if(!force && dirty) {
-        if(!next.editable || next.playing || !next.current() || !shown.current() || *next.current()!=*shown.current()) {
-            EnableWindow(GetDlgItem(window,IDOK),FALSE);
-            Label(IDC_DESIGN_STATUS,L"The scene changed. Your draft is here. Reload before editing.");
+        if(!stale && (!next.editable || next.playing || !next.current() || !shown.current() ||
+           *next.current()!=*shown.current() || Revision(*next.current())!=revision)) {
+            stale=true;
+            Changed();
         }
         return;
     }
     if(!force && shown.group==next.group && shown.playing==next.playing && shown.editable==next.editable &&
         shown.selected==next.selected && shown.rows==next.rows) return;
     syncing=true;
+    stale=closing=false;
     bool listChanged=force || shown.group!=next.group || shown.rows.size()!=next.rows.size();
     for(size_t i=0;!listChanged && i<next.rows.size();++i)
-        listChanged=shown.rows[i].key()!=next.rows[i].key() || shown.rows[i].shape!=next.rows[i].shape;
+        listChanged=shown.rows[i].key()!=next.rows[i].key() || shown.rows[i].shape!=next.rows[i].shape ||
+            shown.rows[i].color!=next.rows[i].color;
     shown=std::move(next);
     const auto* row=shown.current();
     const bool edit=shown.editable && !shown.playing && row;
@@ -299,8 +336,8 @@ static void Refresh(bool force=false) {
     }
     SendMessageW(list,LB_SETCURSEL,selection,0);
     Label(IDC_DESIGN_STATE,L"Group "+std::to_wstring(shown.group+1)+L"    /    "+std::to_wstring(shown.rows.size())+
-        L" objects    /    "+(!shown.editable?L"Read only":shown.playing?L"Preview":L"Editing"));
-    Label(IDC_DESIGN_OBJECT,row?L"Inspector     /     Object "+std::to_wstring(row->slot+1):L"Inspector");
+        (shown.rows.size()==1?L" object    /    ":L" objects    /    ")+(!shown.editable?L"Read only":shown.playing?L"Preview":L"Editing"));
+    Label(IDC_DESIGN_OBJECT,row?L"Object "+std::to_wstring(row->slot+1)+L"    /    "+BgeObjectShapeName(row->shape):L"Inspector    /    No selection");
     Label(IDC_DESIGN_RUN,shown.playing?L"&Stop":L"&Start");
     if(row) {base=Fields(*row);revision=Revision(*row);}
     for(int i=0;i<6;++i) {
@@ -311,33 +348,87 @@ static void Refresh(bool force=false) {
     EnableWindow(GetDlgItem(window,IDC_DESIGN_ARROW),edit);
     syncing=false;
     Changed();
-    EnableWindow(list,shown.editable);
-    Label(IDC_DESIGN_STATUS,!shown.editable?L"Read only. This scene is controlled by the game or a special tool.":
-        shown.playing?L"Live preview. Stop to edit properties.":!row?L"Choose an object or add a ball.":
-        L"Edit a value, then Apply. The command above works in the worker.");
+}
+// Keep the selected object legible even while draft changes lock the list.
+static void DrawObject(const DRAWITEMSTRUCT& d) {
+    if(d.itemID>=shown.rows.size()) return;
+    const auto& row=shown.rows[d.itemID];
+    const auto dc=d.hDC;
+    const int saved=SaveDC(dc);
+    RECT r=d.rcItem;
+    SetDCBrushColor(dc,(d.itemState&ODS_SELECTED)?PanelStyle::selected:RGB(30,45,62));
+    FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
+    const int pad=(r.bottom-r.top)/4;
+    RECT chip{r.left+pad,r.top+pad,r.left+3*pad,r.bottom-pad};
+    SetDCBrushColor(dc,Color(row));
+    FillRect(dc,&chip,(HBRUSH)GetStockObject(DC_BRUSH));
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,PanelStyle::ink);
+    auto text=L"Object "+std::to_wstring(row.slot+1)+L"    /    "+BgeObjectShapeName(row.shape);
+    r.left=chip.right+pad;
+    DrawTextW(dc,text.c_str(),-1,&r,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+    if(d.itemState&ODS_FOCUS) DrawFocusRect(dc,&d.rcItem);
+    RestoreDC(dc,saved);
 }
 static INT_PTR CALLBACK Dialog(HWND h,UINT msg,WPARAM w,LPARAM l) {
     const int id=LOWORD(w),event=HIWORD(w);
     if(msg==WM_INITDIALOG) {
         window=h;
+        RECT item{0,0,0,13};
+        MapDialogRect(h,&item);
+        SendDlgItemMessageW(h,IDC_DESIGN_SCENE,LB_SETITEMHEIGHT,0,item.bottom);
+        SendDlgItemMessageW(h,IDC_DESIGN_OBJECT,WM_SETFONT,reinterpret_cast<WPARAM>(PanelStyle::theme().strong),FALSE);
         for(auto choice:{L"Editor only",L"Off",L"Play - direction and speed",L"Play - direction only"})
             SendDlgItemMessageW(h,IDC_DESIGN_ARROW,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(choice));
-        for(int i=0;i<6;++i) SendDlgItemMessageW(h,IDC_DESIGN_X+i,EM_SETLIMITTEXT,i==5?6:28,0);
+        for(int i=0;i<6;++i) SendDlgItemMessageW(h,IDC_DESIGN_X+i,EM_SETLIMITTEXT,28,0);
         Refresh(true);
         SetTimer(h,1,200,nullptr);
         return TRUE;
     }
     if(msg==WM_DESTROY) {KillTimer(h,1);window=dockParent=nullptr;RequestLayout();return TRUE;}
-    if(msg==WM_CLOSE || (msg==WM_COMMAND && id==IDCANCEL)) {DestroyWindow(h);return TRUE;}
+    if(msg==WM_DRAWITEM && w==IDC_DESIGN_SCENE) {
+        DrawObject(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        return TRUE;
+    }
+    if(msg==WM_DRAWITEM && w==IDC_DESIGN_SWATCH) {
+        auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        SetDCBrushColor(d.hDC,swatch);
+        FillRect(d.hDC,&d.rcItem,(HBRUSH)GetStockObject(DC_BRUSH));
+        return TRUE;
+    }
+    if(msg==WM_CLOSE || (msg==WM_COMMAND && id==IDCANCEL)) {
+        if(dirty) {closing=true;Changed();}
+        else DestroyWindow(h);
+        return TRUE;
+    }
     if(msg==WM_TIMER) {
         if(!MenuFeatures::allows("designer.open",true)) DestroyWindow(h);
         else Refresh();
         return TRUE;
     }
-    if(msg!=WM_COMMAND || syncing) return FALSE;
+    if(msg!=WM_COMMAND)
+        return PanelStyle::dialogMessage(h,msg,w,l,IDC_DESIGN_OBJECT,IDC_DESIGN_STATUS,warning);
+    if(syncing) return FALSE;
     if((id>=IDC_DESIGN_X && id<=IDC_DESIGN_RGB && event==EN_CHANGE) ||
-       (id==IDC_DESIGN_ARROW && event==CBN_SELCHANGE)) {Changed();return TRUE;}
-    if(id==IDC_DESIGN_REFRESH) {Refresh(true);return TRUE;}
+       (id==IDC_DESIGN_ARROW && event==CBN_SELCHANGE)) {
+        closing=false;
+        Changed();
+        if(!dirty) Refresh();
+        return TRUE;
+    }
+    if(id==IDC_DESIGN_DETAILS) {
+        auto command=GetDlgItem(h,IDC_DESIGN_COMMAND);
+        const bool show=!(GetWindowLongPtrW(command,GWL_STYLE)&WS_VISIBLE);
+        ShowWindow(GetDlgItem(h,IDC_DESIGN_HINT),show?SW_HIDE:SW_SHOWNA);
+        ShowWindow(command,show?SW_SHOWNA:SW_HIDE);
+        Label(id,show?L"Hide c&ommand":L"Show c&ommand");
+        return TRUE;
+    }
+    if(id==IDC_DESIGN_REFRESH) {
+        if(closing) DestroyWindow(h);
+        else Refresh(true);
+        return TRUE;
+    }
     if(!MenuFeatures::allows("designer.open",true)) return TRUE;
     Result result;
     if(id==IDC_DESIGN_SCENE && event==LBN_SELCHANGE) {
@@ -345,6 +436,7 @@ static INT_PTR CALLBACK Dialog(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if(i<0 || size_t(i)>=shown.rows.size() || dirty) return TRUE;
         result=BgeRoleNodes().Dispatch("designer","select",{shown.rows[i].key()});
     } else if(id==IDOK && dirty) {
+        if(!IsWindowEnabled(GetDlgItem(h,IDOK))) return TRUE;
         result=BgeRoleNodes().Dispatch("designer","set",draft);
     } else if(event==BN_CLICKED && !dirty && (id==IDC_DESIGN_ADD || id==IDC_DESIGN_RUN || id==IDC_DESIGN_STEP)) {
         auto cmd=id==IDC_DESIGN_ADD?L"scene.add":id==IDC_DESIGN_STEP?L"scene.step":shown.playing?L"scene.stop":L"scene.play";
@@ -353,7 +445,7 @@ static INT_PTR CALLBACK Dialog(HWND h,UINT msg,WPARAM w,LPARAM l) {
         result={ok,Narrow(status)};
     } else return FALSE;
     if(result.ok) Refresh(true);
-    Label(IDC_DESIGN_STATUS,WidenUtf8(result.message));
+    Status(WidenUtf8(result.message),!result.ok);
     return TRUE;
 }
 

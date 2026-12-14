@@ -15,8 +15,8 @@ Start the x64 Debug controller from the repository root. It uses DirectX 12 by d
 1. In the controller, launch **Sound** from its row or **Window → Sound → Launch**. Wait until both workers show as running.
 2. Select **Window → Dock running panels**. Each worker keeps its process, scene data, input and status. The strip above the controller status bar switches between the dashboard and individual panels. **Tile** shows the docked workers together. **Undock all** restores their standalone windows and menus.
 3. Select **Game Loop** on the strip. Choose **View → Scene and Inspector**. The Inspector sits beside the game in a wide workspace. It floats when it cannot fit, or when the worker is standalone.
-4. Click **Add ball**. Set X and Y to 240, radius to 28, velocity X to 40 and velocity Y to 0. Enter `36B6A8` in Color. Leave **Velocity arrow** on **Editor only**. Review the generated command and choose **Apply**.
-5. Try **Step frame**, then **Start**. Drag the short white tip to steer. Stop to edit the fields again. **Reload** discards an unapplied draft. Closing the Inspector also discards the draft.
+4. Click **Add ball**. Set X and Y to 240, radius to 28, velocity X to 40 and velocity Y to 0. Enter `36B6A8` in Color. Leave **Velocity arrow** on **Editor only**. Choose **Show command** if you want to review the generated command, then **Apply**.
+5. Try **Step frame**, then **Start**. Drag the short white tip to steer. Stop to edit the fields again. **Reload** discards an unapplied draft. Closing the Inspector with [unsaved changes](bge.ui.panels.current.md) lets you keep editing or choose **Discard** to close.
 
 **Window** also has a submenu for each running worker. Use **Dock** or **Undock** to move it independently. Docking works with the six registered controller roles in the same session. A different DPI awareness context, an unavailable window or a nonresponsive process may prevent docking. Regular controller shutdown still closes its managed workers.
 

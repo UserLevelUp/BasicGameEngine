@@ -1,3 +1,4 @@
+// defines: bge.ui.panels.projects
 // defines: bge.ui.menu.level
 #include "../LevelIds.h"
 namespace LevelDesigner {
@@ -38,16 +39,57 @@ struct Editor {
     int index=0;
     Kind initial=Plate;
     WNDPROC prior=nullptr;
+    bool error=false;
+    Kind lastTool=KindCount;
     Edit& here() {return edits[index];}
 };
 static Editor& state(HWND h) {return *reinterpret_cast<Editor*>(GetWindowLongPtrW(h,DWLP_USER));}
+static void showTool(HWND h,Kind kind) {
+    auto& e=state(h);
+    if(e.lastTool==kind) return;
+    e.lastTool=kind;
+    static constexpr const wchar_t* help[]={
+        L"Paint over a tile to clear it. Delete also clears the selected tile.",
+        L"Place the starting point. Each room has one player.",
+        L"Block movement. Leave a path to the gold and the exit.",
+        L"Match the door's circuit. Choose heel, toes or any pad to open it.",
+        L"Use the same circuit as a pressure plate to unlock this door.",
+        L"Collect every gold shard in the room to use the exit.",
+        L"Stepping on a spike ends the run. Leave a safe path around it.",
+        L"Place one exit per room. Collect all the gold before leaving.",
+        L"Match the door's circuit. The pressure pad moves during play."
+    };
+    static_assert(std::size(help)==KindCount);
+    const bool plate=kind==Plate || kind==Lift;
+    const bool circuit=plate || kind==Door;
+    auto show=[&](int id,bool visible){
+        auto item=GetDlgItem(h,id);
+        EnableWindow(item,visible);
+        ShowWindow(item,visible?SW_SHOWNA:SW_HIDE);
+    };
+    show(IDC_LEVEL_CIRCUIT_LABEL,circuit);
+    show(IDC_LEVEL_CHANNEL,circuit);
+    show(IDC_LEVEL_PRESSURE_LABEL,plate);
+    show(IDC_LEVEL_REGION,plate);
+    show(IDC_LEVEL_TIMED,plate);
+    // Fill the space left by hidden controls without moving the map or save row.
+    int top=plate?137:circuit?115:78;
+    auto move=[&](int id,int x,int y) {
+        RECT r{x,y,x,y};
+        MapDialogRect(h,&r);
+        SetWindowPos(GetDlgItem(h,id),nullptr,r.left,r.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    };
+    move(IDC_LEVEL_PLACE,386,top);move(IDC_LEVEL_PICK,463,top);
+    move(IDC_LEVEL_UNDO,386,top+22);move(IDC_LEVEL_REDO,463,top+22);
+    move(IDC_LEVEL_HELP,386,top+48);
+    SetDlgItemTextW(h,IDC_LEVEL_HELP,help[kind]);
+}
 static void update(HWND h,const std::wstring& note=L"") {
     auto& e=state(h);auto& edit=e.here();
     auto brush=edit.brush;
-    bool plate=brush.kind==Plate || brush.kind==Lift;
+    e.error=!note.empty();
+    showTool(h,brush.kind);
     auto enabled=[&](int id,bool yes){EnableWindow(GetDlgItem(h,id),yes);};
-    enabled(IDC_LEVEL_CHANNEL,plate||brush.kind==Door);
-    enabled(IDC_LEVEL_TIMED,plate);enabled(IDC_LEVEL_REGION,plate);
     enabled(IDC_LEVEL_UNDO,!edit.undo.empty());enabled(IDC_LEVEL_REDO,!edit.redo.empty());
     enabled(IDC_LEVEL_PREV,e.index>0);enabled(IDC_LEVEL_NEXT,e.index+1<int(e.edits.size()));
     enabled(IDC_LEVEL_NEWROOM,e.edits.size()<limit);enabled(IDC_LEVEL_DUP,e.edits.size()<limit);
@@ -67,7 +109,7 @@ static void update(HWND h,const std::wstring& note=L"") {
             status+=t.pulse?L" timed":L" latched";
         }
     }
-    if(note.empty()) status+=L"     |     WASD or arrows move     Space places     0-8 select tools     Del erases";
+    if(note.empty()) status+=L"      |      WASD / arrows   Move     Space   Place     0-8   Tools     Del   Erase";
     SetDlgItemTextW(h,IDC_LEVEL_STATUS,note.empty()?status.c_str():note.c_str());
     InvalidateRect(GetDlgItem(h,IDC_LEVEL_GRID),nullptr,FALSE);
 }
@@ -173,7 +215,8 @@ static INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM lp) {
         SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);return TRUE;
     }
     if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(w)==IDCANCEL)) {EndDialog(h,IDCANCEL);return TRUE;}
-    if(msg!=WM_COMMAND) return FALSE;
+    if(msg!=WM_COMMAND)
+        return PanelStyle::dialogMessage(h,msg,w,lp,IDC_LEVEL_ROOM,IDC_LEVEL_STATUS,e.error,IDC_LEVEL_GRID);
     int id=LOWORD(w);
     if(id==IDC_LEVEL_TITLE) return FALSE;
     if(id==IDOK||id==IDC_LEVEL_SAVE||id==IDC_LEVEL_COPY) {
@@ -184,7 +227,9 @@ static INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM lp) {
         auto doc=e.doc;
         if(id==IDC_LEVEL_COPY) doc.path.clear();
         if(!error.empty()||!GameCreator::SaveProject(doc,next,L".bgelevel",error)) {
-            update(h,error);return TRUE;
+            update(h,error);
+            if(!next.ValidName()) PanelStyle::selectText(h,IDC_LEVEL_TITLE);
+            return TRUE;
         }
         current=std::move(doc);
         EndDialog(h,id);return TRUE;
@@ -193,7 +238,9 @@ static INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM w,LPARAM lp) {
         if(id!=IDC_LEVEL_TIMED && HIWORD(w)!=CBN_SELCHANGE) return FALSE;
         auto get=[&](int field){return int(SendDlgItemMessageW(h,field,CB_GETCURSEL,0,0));};
         auto& b=e.here().brush;
-        b.kind=Kind(get(IDC_LEVEL_TOOL));b.channel=get(IDC_LEVEL_CHANNEL);b.region=Region(get(IDC_LEVEL_REGION));
+        int tool=get(IDC_LEVEL_TOOL);
+        if(tool<0 || tool>=KindCount) return TRUE;
+        b.kind=Kind(tool);b.channel=get(IDC_LEVEL_CHANNEL);b.region=Region(get(IDC_LEVEL_REGION));
         b.pulse=IsDlgButtonChecked(h,IDC_LEVEL_TIMED)==BST_CHECKED;
         update(h);return TRUE;
     }

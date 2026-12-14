@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.ui.panels",
+  "slice_id": "inspector",
+  "contract_hash": "contract:bge.ui.panels.inspector:v1",
+  "attempt_id": "inspector-88573280a6",
+  "result_state": "accepted",
+  "result_hash": "tree:88573280a6a4f7cc086b884384d28e1500a5d506",
+  "evidence": {
+    "inspector": [
+      "docs/bge.ui.panels.current.md"
+    ]
+  },
+  "reason": null
+}

@@ -61,10 +61,12 @@ inline Room example() {
 struct Project {
     std::string name="Lumen Vault";
     std::vector<Room> rooms{example()};
+    bool ValidName() const {
+        return !name.empty() && name.size()<=24 && name.front()!=' ' && name.back()!=' ' &&
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")==std::string::npos;
+    }
     std::string error() const {
-        if(name.empty()||name.size()>24||name.front()==' '||name.back()==' '||
-           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")!=std::string::npos)
-            return "Use 1-24 letters, numbers, spaces or hyphens";
+        if(!ValidName()) return "Use 1-24 letters, numbers, spaces or hyphens for the title";
         if(rooms.empty()||rooms.size()>limit) return "Use 1 to 8 rooms";
         for(size_t i=0;i<rooms.size();++i) {
             auto reason=rooms[i].error();

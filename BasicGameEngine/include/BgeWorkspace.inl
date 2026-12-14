@@ -19,32 +19,7 @@ static const wchar_t* projectsIds[] = {L"project.level.new", L"project.level.ope
 static const wchar_t* gameIds[] = {L"play.exit", L"rocks.pause", L"rocks.resume", L"rocks.title", L"inti.title"};
 static int page = 0;
 static bool ready = false;
-static constexpr COLORREF background = RGB(19, 28, 40), ink = RGB(237, 244, 251), muted = RGB(174, 196, 216),
-                          accent = RGB(95, 226, 201), face = RGB(40, 58, 79), selected = RGB(29, 101, 103);
-struct Resources {
-    HFONT normal, strong, heading;
-    HBRUSH backdrop;
-    Resources() {
-        auto font = [](int size, int weight) {
-            return CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
-                               L"Segoe UI");
-        };
-        normal = font(15, FW_NORMAL);
-        strong = font(15, FW_SEMIBOLD);
-        heading = font(23, FW_SEMIBOLD);
-        backdrop = CreateSolidBrush(background);
-    }
-    ~Resources() {
-        DeleteObject(normal);
-        DeleteObject(strong);
-        DeleteObject(heading);
-        DeleteObject(backdrop);
-    }
-};
-static Resources& theme() {
-    static Resources t;
-    return t;
-}
+using namespace PanelStyle;
 static void caption(HWND h, const std::wstring& text) {
     if (!h)
         return;
@@ -105,32 +80,7 @@ static bool draw(const DRAWITEMSTRUCT& d) {
     bool chosen = id == tab + page || id == IDC_BGE_CONTROLLER_TARGET_BASE + g_selectedControllerArtifact;
     bool primary =
         id == project || id == IDC_BGE_ADD_BALL || id == IDC_BGE_APPLY_VECTOR || id == IDC_BGE_APPLY_COLOR;
-    bool disabled = d.itemState & ODS_DISABLED;
-    auto dc = d.hDC;
-    int saved = SaveDC(dc);
-    auto r = d.rcItem;
-    auto fill = [&](RECT box, COLORREF c) {
-        SetDCBrushColor(dc, c);
-        FillRect(dc, &box, (HBRUSH)GetStockObject(DC_BRUSH));
-    };
-    fill(r, disabled                       ? RGB(30, 42, 56)
-            : (d.itemState & ODS_SELECTED) ? RGB(45, 122, 126)
-            : primary                      ? accent
-            : chosen                       ? selected
-                                           : face);
-    if (chosen)
-        fill({r.left, r.top, r.left + 4, r.bottom}, accent);
-    wchar_t text[128]{};
-    GetWindowTextW(d.hwndItem, text, int(std::size(text)));
-    SelectObject(dc, theme().strong);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, disabled ? RGB(137, 156, 175) : primary && !(d.itemState & ODS_SELECTED) ? background : ink);
-    InflateRect(&r, -4, -1);
-    DrawTextW(dc, text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    if (d.itemState & ODS_FOCUS)
-        DrawFocusRect(dc, &r);
-    RestoreDC(dc, saved);
-    return true;
+    return drawButton(d, primary, chosen, false);
 }
 static void command() {
     commandLabel = label(L"Command", 0, theme().strong);

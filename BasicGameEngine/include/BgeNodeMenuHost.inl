@@ -3,6 +3,7 @@
 // The window thread owns the graph. Copy game state under its existing lock,
 // then evaluate contributions and dispatch without holding that lock.
 #include "BgeNodeMenu.h"
+#include "BgePanelStyle.inl"
 #include "BgeGameCreator.inl"
 #include "BgeLevelDesigner.inl"
 #include "BgeMenuFeatures.inl"
