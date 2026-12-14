@@ -1,0 +1,15 @@
+{
+  "schema": "warp-slice-layer-v1",
+  "warp_id": "bge.studio.kinematics",
+  "slice_id": "workspace",
+  "contract_hash": "contract:bge.studio.kinematics.workspace:v1",
+  "attempt_id": "workspace-4703821079",
+  "result_state": "accepted",
+  "result_hash": "tree:47038210797b35f0c5ff15b9da0d284bb6ec8687",
+  "evidence": {
+    "workspace": [
+      "docs/bge.studio.kinematics.current.md"
+    ]
+  },
+  "reason": null
+}
