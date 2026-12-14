@@ -17,6 +17,7 @@ function controller(h,cmd)
     isempty(readtext(field))
 end
 designer(h)=ccall((:FindWindowExW,"user32"),HWND,(HWND,HWND,HWND,Cwstring),h,C_NULL,C_NULL,"BGE Designer")
+kinematics(h)=ccall((:FindWindowExW,"user32"),HWND,(HWND,HWND,HWND,Cwstring),h,C_NULL,C_NULL,"BGE 3D Kinematics")
 function resize_controller(h,w,hgt)
     ccall((:SetWindowPos,"user32"),Cint,(HWND,HWND,Cint,Cint,Cint,Cint,UInt32),h,C_NULL,0,0,w,hgt,0x16)
 end
@@ -72,6 +73,24 @@ function docktest(renderer)
                 @test waitfor(()->designer(main)==inspector)
                 send(inspector,0x10,0)
                 @test waitfor(()->designer(main)==C_NULL)
+            end
+            # trigger: bge.studio.kinematics.workspace
+            send(main,0x111,action(section(main,"View"),"3D Kinematics...").id)
+            @test waitfor(()->kinematics(main)!=C_NULL)
+            rig=kinematics(main)
+            if rig!=C_NULL
+                @test waitfor(()->occursin("11 of 51",readtext(child(rig,55019))))
+                @test visible(rig) && rect(game)[3]<=rect(rig)[1]
+                @test occursin("Docked: 2",statusline(main))
+                send(child(rig,55002),0xf5,0)
+                @test waitfor(()->kinematics(main)==C_NULL && visible(rig))
+                send(child(rig,55018),0xf5,0)
+                @test waitfor(()->occursin("12 of 51",readtext(child(rig,55019))))
+                send(child(rig,55002),0xf5,0)
+                @test waitfor(()->kinematics(main)==rig)
+                @test occursin("12 of 51",readtext(child(rig,55019)))
+                send(rig,0x10,0)
+                @test waitfor(()->kinematics(main)==C_NULL)
             end
             @test controller(main,"menu run dock.home")
             @test waitfor(()->visible(child(main,42300))&&!visible(game))

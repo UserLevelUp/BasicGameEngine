@@ -63,6 +63,8 @@ Debug x64 build and 39 Julia checks passed. Posted a click at the rendered Add p
 
 **Try animation** opens a 14-position sample using the existing eight-frame sprite sheet. The first bound actor occupies the strip. Clicking a position or a page arrow pauses on the chosen position. Play resumes. The command equivalent is `actor animation seek --id studio-runner --frame 11`. Positions start at one in the UI and command. Sheet IDs and legacy trace cursors start at zero. Page size has no effect on sequence length.
 
+For a 3D pose alongside a 2D path, choose **K 3D Kinematics** in the initial Studio strip. See [Kinematics and Footfall](bge.studio.kinematics.current.md) for controls, rig limits and automation.
+
 ## timeline verification
 
 MSBuild Debug x64 and 68 Julia checks passed. The live worker resolved position 11 of 14 to sprite 4 and rendered the second page. Tests also bound 1, 10, 11 and 23 positions, rejected stale sequence IDs and out-of-range seeks, then resumed and paused. The strip previews the first bound actor. Sprite texture display remains DX11-specific.

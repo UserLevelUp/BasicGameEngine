@@ -5,10 +5,6 @@
 namespace Designer {
 using Args=OpNode::Arguments;
 using Result=OpNode::Result;
-static HWND window=nullptr;
-static HWND dockParent=nullptr;
-static RECT floating{};
-static LONG_PTR floatingStyle=0;
 constexpr UINT reflow=WM_APP+96;
 
 static void RequestLayout() {
@@ -16,43 +12,58 @@ static void RequestLayout() {
         PostMessageW(GetParent(g_hWnd),reflow,0,0);
 }
 
-// A docked worker owns both windows. Keep its inspector beside the viewport
-// when the whole dialog fits. Restore the floating placement in a narrow tile.
-static void Float() {
-    if(!window || !dockParent) return;
-    ShowWindow(window,SW_HIDE);
-    SetParent(window,nullptr);
-    SetWindowLongPtrW(window,GWL_STYLE,floatingStyle);
-    SetWindowLongPtrW(window,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(GetAncestor(g_hWnd,GA_ROOT)));
-    SetWindowPos(window,HWND_TOP,floating.left,floating.top,floating.right-floating.left,
-        floating.bottom-floating.top,SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    dockParent=nullptr;
-}
-static int Arrange(HWND host,int x,int y,int width,int height) {
-    if(!window) return width;
-    if(!width || !height) {ShowWindow(window,SW_HIDE);return width;}
-    if(!dockParent) GetWindowRect(window,&floating);
-    const int w=floating.right-floating.left, h=floating.bottom-floating.top;
-    if(width-w<BGE_MIN_WORKER_CLIENT_WIDTH || height<h) {
-        Float();
-        ShowWindow(window,SW_SHOWNA);
-        return width;
+// Each modeless editor remains on the game worker's UI thread.
+struct SidePanel {
+    HWND window = nullptr, dockParent = nullptr;
+    RECT floating{};
+    LONG_PTR floatingStyle = 0;
+    bool pinned = false;
+    void Float() {
+        if (!window || !dockParent)
+            return;
+        ShowWindow(window, SW_HIDE);
+        SetParent(window, nullptr);
+        SetWindowLongPtrW(window, GWL_STYLE, floatingStyle);
+        SetWindowLongPtrW(window, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(GetAncestor(g_hWnd, GA_ROOT)));
+        SetWindowPos(window, HWND_TOP, floating.left, floating.top, floating.right - floating.left,
+                     floating.bottom - floating.top, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        dockParent = nullptr;
     }
-    if(!dockParent) {
-        floatingStyle=GetWindowLongPtrW(window,GWL_STYLE);
-        ShowWindow(window,SW_HIDE);
-        SetWindowLongPtrW(window,GWL_STYLE,WS_CHILD|WS_CLIPSIBLINGS|WS_BORDER|WS_CAPTION|WS_SYSMENU);
-        SetParent(window,host);
-        if(GetParent(window)!=host) {
-            SetWindowLongPtrW(window,GWL_STYLE,floatingStyle);
-            ShowWindow(window,SW_SHOWNA);
+    int Arrange(HWND host, int x, int y, int width, int height) {
+        if (!window)
+            return width;
+        if (!width || !height) {
+            ShowWindow(window, SW_HIDE);
             return width;
         }
-        dockParent=host;
+        if (!dockParent)
+            GetWindowRect(window, &floating);
+        const int w = floating.right - floating.left, h = floating.bottom - floating.top;
+        if (pinned || width - w < BGE_MIN_WORKER_CLIENT_WIDTH || height < h) {
+            Float();
+            ShowWindow(window, SW_SHOWNA);
+            return width;
+        }
+        if (!dockParent) {
+            floatingStyle = GetWindowLongPtrW(window, GWL_STYLE);
+            ShowWindow(window, SW_HIDE);
+            SetWindowLongPtrW(window, GWL_STYLE, WS_CHILD | WS_CLIPSIBLINGS | WS_BORDER | WS_CAPTION | WS_SYSMENU);
+            SetParent(window, host);
+            if (GetParent(window) != host) {
+                SetWindowLongPtrW(window, GWL_STYLE, floatingStyle);
+                ShowWindow(window, SW_SHOWNA);
+                return width;
+            }
+            dockParent = host;
+        }
+        SetWindowPos(window, HWND_TOP, x + width - w, y, w, height,
+                     SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        return width - w;
     }
-    SetWindowPos(window,HWND_TOP,x+width-w,y,w,height,SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    return width-w;
-}
+};
+static SidePanel panel;
+static HWND& window=panel.window;
+static HWND& dockParent=panel.dockParent;
 static constexpr const char* names[]={"x","y","radius","vx","vy","rgb","arrow"};
 static constexpr const char* arrows[]={"editor","off","play","steer"};
 struct Row {

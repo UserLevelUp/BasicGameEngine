@@ -1,6 +1,7 @@
 // Owned by the game worker's window thread. The view only sees action descriptors.
 #include "BgeMaterialExchange.h"
 #include <charconv>
+namespace KinPanel { bool Enabled(); }
 namespace Studio {
     static BgeMaterialExchange exchange;
 
@@ -246,12 +247,15 @@ namespace Studio {
                 break;
             }
         }
-        static std::tuple<std::wstring,std::wstring,int,int,bool> previous{L"",L"",0,-1,false};
-        const auto current = std::make_tuple(actor,clip,cursor,count,paused);
+        static std::tuple<std::wstring,std::wstring,int,int,bool,bool> previous{L"",L"",0,-1,false,false};
+        const auto current = std::make_tuple(actor,clip,cursor,count,paused,KinPanel::Enabled());
         if (!refresh && current == previous) return;
         previous = current;
         if (!count) {
-            panel->SetStrip({{"sample","F6    Try animation","opnode studio sample","local","strip"}}, -1);
+            std::vector<BgeUiActionViewModel> strip{{"sample","F6    Try animation","opnode studio sample","local","strip"}};
+            if (KinPanel::Enabled())
+                strip.push_back({"kinematics","K    3D Kinematics","menu run kinematics.open","local","strip"});
+            panel->SetStrip(std::move(strip), -1);
             return;
         }
         const auto target = Narrow(L" --id " + QuoteArg(actor) + L" --sequence " + QuoteArg(clip));
@@ -302,6 +306,7 @@ namespace Studio {
             case 'P': action = "points"; break;
             case 'L': action = "link"; break;
             case 'M': action = "material"; break;
+            case 'K': if (!panelWanted && panel->Snapshot().strip.size()==2) action = "kinematics"; break;
             case VK_F5: action = "rocks"; break;
             case VK_F6: if (!panelWanted) action = "sample"; break;
             case '1': if (panelWanted) action = "teal"; break;
@@ -309,7 +314,7 @@ namespace Studio {
             case '3': if (panelWanted) action = "violet"; break;
             case VK_SPACE:
                 if (panelWanted) action = "spin";
-                else if (panel->Snapshot().strip.size() > 1) action = "transport";
+                else if (panel->Snapshot().highlighted >= 2) action = "transport";
                 break;
             case VK_LEFT:
             case VK_RIGHT: {

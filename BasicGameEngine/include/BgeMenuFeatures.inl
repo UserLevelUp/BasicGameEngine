@@ -3,7 +3,7 @@
 // never authority. A missing worker still cannot run a simulation command.
 namespace MenuFeatures {
 struct Feature {const char* id; const wchar_t* label; bool enabled=true;};
-enum FeatureId { Startup,Levels,Orbit,Fuzz,Foot,Examples,Sprites,Docking,Designer };
+enum FeatureId { Startup,Levels,Orbit,Fuzz,Foot,Examples,Sprites,Docking,Designer,Kinematics };
 static Feature features[]={
     {"startup",L"Start scene worker on launch"},
     {"levels",L"Level designer"},
@@ -13,7 +13,8 @@ static Feature features[]={
     {"examples",L"Sample games"},
     {"sprites",L"Sprite tools"},
     {"docking",L"Dock worker windows"},
-    {"designer",L"Scene and Inspector panels"}
+    {"designer",L"Scene and Inspector panels"},
+    {"kinematics",L"3D Kinematics"}
 };
 static bool read(const Feature& feature) {
     return GetPrivateProfileIntW(L"MenuFeatures",WidenUtf8(feature.id).c_str(),1,BgeUserSettingsPath().c_str())!=0;
@@ -36,6 +37,7 @@ static bool allows(const std::string& id,bool confirm=false) {
     if(name.rfind("dock.",0)==0 && name!="dock.detach-all" && name.rfind("dock.detach.",0)!=0 &&
        name!="dock.home" && name.rfind("dock.focus.",0)!=0) return selected(Docking);
     if(name.rfind("designer.",0)==0) return selected(Designer);
+    if(name.rfind("kinematics.",0)==0) return selected(Kinematics);
     if(name=="physics.footfall") return selected(Foot);
     if(name.rfind("physics.",0)==0) return selected(Fuzz);
     if(name.rfind("ui.sprite.",0)==0) return selected(Sprites);

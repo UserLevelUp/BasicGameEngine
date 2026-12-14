@@ -857,6 +857,18 @@ public:
         return dirty;
     }
 
+    bool ReadEdgeLocked(unsigned index, BgeMapEdgeV1& out) const
+    {
+        if (!active_ || section_ != IntiSection::PhotoRun || index >= photoPaths_.size()) return false;
+        auto [a,b] = photoPaths_[index];
+        if (a < 0 || b < 0 || size_t(a) >= photoCheckpoints_.size() || size_t(b) >= photoCheckpoints_.size()) return false;
+        auto& start = photoCheckpoints_[a];
+        auto& end = photoCheckpoints_[b];
+        out = {pathGeneration_, unsigned(photoPaths_.size()), start.xFraction, start.yFraction,
+               end.xFraction, end.yFraction};
+        return true;
+    }
+
     bool HitTestNamedPoint(BgeGameRuntime& runtime, float normalizedX, float normalizedY, std::wstring& pointName) override
     {
         pointName.clear();
@@ -1780,6 +1792,7 @@ private:
     // space and skip the checkpoint endpoints so they sit "along" the path.
     void BuildPhotoPathsAndDotsLocked(const std::vector<IntiPhotoPathName>& pathNames)
     {
+        ++pathGeneration_;
         photoPaths_.clear();
         photoDots_.clear();
 
@@ -4124,6 +4137,7 @@ private:
     double runnerSeconds_ = 0.0;
     std::vector<IntiPhotoCheckpoint> photoCheckpoints_;
     std::vector<IntiPhotoPathName> photoPathNames_;
+    unsigned pathGeneration_ = 0;
     std::vector<IntiPhotoPath> photoPaths_;
     std::vector<IntiPhotoDot> photoDots_;
     std::vector<IntiPhotoExit> photoExits_;
@@ -4187,4 +4201,9 @@ BgeGameModule& BgeIntiGameModule()
 {
     static IntiGameModule module;
     return module;
+}
+
+extern "C" __declspec(dllexport) bool BgeReadMapEdgeV1(unsigned index, BgeMapEdgeV1* out)
+{
+    return out && static_cast<IntiGameModule&>(BgeIntiGameModule()).ReadEdgeLocked(index, *out);
 }

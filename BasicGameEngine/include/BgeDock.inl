@@ -47,7 +47,9 @@ bool WorkerChange(HWND owner,bool attach) {
     if (GetParent(g_hWnd)==host) return false;
     host=nullptr;
     SetWindowLongPtrW(g_hWnd,GWL_STYLE,originalStyle);
-    Designer::Float();
+    Designer::panel.Float();
+    KinPanel::panel.Float();
+    if (KinPanel::panel.window) ShowWindow(KinPanel::panel.window,SW_SHOWNA);
     if (Designer::window) ShowWindow(Designer::window,SW_SHOWNA);
     SetMenu(g_hWnd,originalMenu);
     originalMenu=nullptr;

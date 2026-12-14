@@ -7,6 +7,7 @@
 #include "BgeLevelDesigner.inl"
 #include "BgeMenuFeatures.inl"
 #include "BgeDesigner.inl"
+#include "BgeKinematicsPanel.inl"
 
 namespace ActiveMenu {
 using namespace BgeNodeMenu;
@@ -204,6 +205,7 @@ void Controller() {
 
 void Simulation() {
     Designer::Register(root);
+    KinPanel::Register(root);
     auto scene = Group(root, "Scene");
     Command(scene, {"file.new","File","Begin authoring session"}, "author start Untitled-"+std::to_string(g_currentPid),
             [](Item& i){ i.enabled = !g_authorSessionActive; });
