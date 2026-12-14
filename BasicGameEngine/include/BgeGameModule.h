@@ -94,3 +94,11 @@ BgeGameModule& BgeAsteroidGameModule();
 constexpr unsigned int BGE_GAME_MODULE_ABI_VERSION = 4;
 using BgeGameModuleAbiVersionFn = unsigned int (*)();
 using BgeCreateGameModuleFn = BgeGameModule* (*)();
+
+// Optional export, independent of the v4 vtable. The caller holds the
+// runtime object mutex. Copy values only, no callbacks or borrowed storage.
+struct BgeMapEdgeV1 {
+    unsigned generation, count;
+    float x0,y0,x1,y1;
+};
+using BgeReadMapEdgeV1Fn = bool (*)(unsigned, BgeMapEdgeV1*);

@@ -181,6 +181,11 @@
     <ClInclude Include="include\BgeMaterialExchange.h" />
     <ClInclude Include="include\BgeMaterialPanel.h" />
     <ClInclude Include="include\BgeDesigner.inl" />
+    <ClInclude Include="include\BgeKinematics.h" />
+    <ClInclude Include="include\BgeKinematicsHost.inl" />
+    <ClInclude Include="include\BgeKinematicsPanel.inl" />
+    <ClInclude Include="KinematicsIds.h" />
+    <None Include="Kinematics.rc2" />
     <ClInclude Include="include\BgeDock.inl" />
     <ClInclude Include="DesignerIds.h" />
     <None Include="Designer.rc2" />

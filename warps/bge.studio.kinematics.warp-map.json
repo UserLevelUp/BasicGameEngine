@@ -1,0 +1,52 @@
+{
+  "bubble_uuid": "01a271da-6256-72cc-81aa-127abf4737dc",
+  "current_slice": "rig",
+  "goal": "Issue #41. Author one 3D leg and inspect Footfall along a 2D route",
+  "intelligence_baseline": "host-current",
+  "invariants": [
+    "2D remains the default. Camera and panel layout cannot mutate maps or poses.",
+    "Use the existing Footfall probes. A single game-loop writer publishes complete frames.",
+    "Only the owning editor accepts current, revision-checked pose edits."
+  ],
+  "required_slices": [
+    {
+      "contract_hash": "contract:bge.studio.kinematics.rig:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "rig"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "rig",
+      "slice_uuid": "01a271da-cdd0-71b1-94e1-82f4eb48efd5"
+    },
+    {
+      "contract_hash": "contract:bge.studio.kinematics.owner:v1",
+      "depends_on": [
+        "rig"
+      ],
+      "evidence_gates": [
+        "owner"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "owner",
+      "slice_uuid": "01a271da-cdd2-7d66-ae6a-0432d6d12abb"
+    },
+    {
+      "contract_hash": "contract:bge.studio.kinematics.workspace:v1",
+      "depends_on": [
+        "owner"
+      ],
+      "evidence_gates": [
+        "workspace"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "workspace",
+      "slice_uuid": "01a271da-cdd2-7a44-938e-3ac9788e74bf"
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.studio.kinematics"
+}

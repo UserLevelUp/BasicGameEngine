@@ -1225,6 +1225,7 @@ void PruneStaleWorkersLocked(SharedMemoryData* sharedData);
 
 namespace ActiveMenu { void Tick(); namespace Dock { bool Focus(int,bool); } }
 namespace Designer { bool Route(MSG&); }
+namespace KinPanel { bool RouteMessage(MSG&); }
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     _In_opt_ HINSTANCE hPrevInstance,
@@ -1363,7 +1364,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     MSG msg;
     while (GetMessage(&msg, nullptr, 0, 0))
     {
-        if (Designer::Route(msg)) continue;
+        if (Designer::Route(msg) || KinPanel::RouteMessage(msg)) continue;
         if (!g_levelFile.empty() && (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP)) {
             if (msg.message==WM_KEYUP || !(msg.lParam & (1LL<<30)))
                 LevelRuntime::key(msg.wParam,msg.message==WM_KEYDOWN);
@@ -2186,6 +2187,7 @@ bool ExecuteAsteroidGameModuleCommand(const std::vector<std::wstring>& tokens, s
 // is absent-safe: if the DLL is missing or the ABI handshake fails, inti
 // commands report the reason instead of crashing the engine.
 static BgeGameModule* g_intiGameModule = nullptr;
+static std::atomic<BgeReadMapEdgeV1Fn> g_readMapEdge=nullptr;
 static bool g_intiGameModuleLoadAttempted = false;
 static std::wstring g_intiGameModuleLoadError;
 
@@ -2243,6 +2245,7 @@ BgeGameModule* TryGetIntiGameModule()
         return nullptr;
     }
 
+    g_readMapEdge = reinterpret_cast<BgeReadMapEdgeV1Fn>(GetProcAddress(pluginDll, "BgeReadMapEdgeV1"));
     LogRendererMessage("[GameModule] hosted game plugin loaded: IntiGame.dll (abi="
         + std::to_string(pluginAbi) + ")");
     return g_intiGameModule;
@@ -9364,6 +9367,7 @@ void LogRuntimeSceneState()
 #include "../include/BgeFuzzballHost.inl"
 #include "../include/BgeFootfallHost.inl"
 #include "../include/BgeLevelRuntime.inl"
+#include "../include/BgeKinematicsHost.inl"
 
 // Caller owns ballConfigMutex. Use the same overlay policy for rendering,
 // mouse-down and each subsequent drag, including a change of game mid-drag.
@@ -9565,6 +9569,7 @@ void ApplyBallStateToRenderer()
             sceneGeometry = g_sceneGeometry;
         }
         FuzzHost::draw(sceneGeometry);
+        KinHost::Overlay(sceneGeometry);
         if (g_directX11Renderer) {
             g_directX11Renderer->SetSceneGeometry(sceneGeometry);
         }
@@ -9683,6 +9688,7 @@ void TickActiveRenderer(double deltaMilliseconds)
 {
     if (!g_levelFile.empty()) { LevelRuntime::tick(deltaMilliseconds); return; }
     if (g_footfall) { FootHost::tick(deltaMilliseconds); return; }
+    const bool poseDirty = KinHost::Tick(deltaMilliseconds);
     // trigger: bge.physics.fuzzball.owner
     const bool simulated = FuzzHost::tick(deltaMilliseconds, g_steppingFrame);
     if (g_rendererApi.load() == BgeRendererApi::DirectX12) {
@@ -9709,7 +9715,7 @@ void TickActiveRenderer(double deltaMilliseconds)
             bool ufoDirty = runComponentTicks ? TickBgeUfo(deltaMilliseconds) : false;
             bool shipDirty = runComponentTicks ? TickBgeVectorShip(deltaMilliseconds) : false;
             bool spriteAnimatorDirty = TickBgeSpriteSheetAnimator(deltaMilliseconds);
-            if (simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
+            if (poseDirty | simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
                 ApplyBallStateToRenderer();
             }
         }
@@ -9734,7 +9740,7 @@ void TickActiveRenderer(double deltaMilliseconds)
         bool ufoDirty = runComponentTicks ? TickBgeUfo(deltaMilliseconds) : false;
         bool shipDirty = runComponentTicks ? TickBgeVectorShip(deltaMilliseconds) : false;
         bool spriteAnimatorDirty = TickBgeSpriteSheetAnimator(deltaMilliseconds);
-        if (simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
+        if (poseDirty | simulated | asteroidDirty | intiDirty | projectileDirty | ufoDirty | shipDirty | spriteAnimatorDirty | overlayActive) {
             ApplyBallStateToRenderer();
         }
     }
@@ -14589,7 +14595,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         return ActiveMenu::Dock::WorkerChange(reinterpret_cast<HWND>(wParam),lParam!=0);
     case ActiveMenu::Dock::arrange:
         if (ActiveMenu::Dock::host && GetParent(hWnd)==ActiveMenu::Dock::host) {
-            int width=Designer::Arrange(ActiveMenu::Dock::host,LOWORD(wParam),HIWORD(wParam),LOWORD(lParam),HIWORD(lParam));
+            int width=KinPanel::panel.Arrange(ActiveMenu::Dock::host,LOWORD(wParam),HIWORD(wParam),LOWORD(lParam),HIWORD(lParam));
+            width=Designer::panel.Arrange(ActiveMenu::Dock::host,LOWORD(wParam),HIWORD(wParam),width,HIWORD(lParam));
             if (!lParam) ShowWindow(hWnd,SW_HIDE);
             else SetWindowPos(hWnd,HWND_TOP,LOWORD(wParam),HIWORD(wParam),width,HIWORD(lParam),
                               SWP_SHOWWINDOW|SWP_NOACTIVATE);
@@ -14601,6 +14608,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         ActiveMenu::Open(hWnd);
         return 0;
     case WM_CLOSE:
+        if (KinPanel::panel.window && !g_isController) DestroyWindow(KinPanel::panel.window);
         if (Designer::window && !g_isController) DestroyWindow(Designer::window);
         if (g_isController && !ConfirmControllerClose(hWnd)) {
             break;
