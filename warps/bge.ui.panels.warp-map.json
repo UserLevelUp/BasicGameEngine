@@ -1,0 +1,35 @@
+{
+  "bubble_uuid": "01a27226-ea2a-7fbe-b96e-ac3ce5fed258",
+  "current_slice": "inspector",
+  "goal": "Bring the clean workspace design to scene and project editors",
+  "intelligence_baseline": "host-current",
+  "invariants": ["Issue #47. Keep object identity, revision checks and pending edits intact.", "Keep preview controls, save and play workflows accessible on DX12 and DX11."],
+  "required_slices": [
+    {
+      "contract_hash": "contract:bge.ui.panels.inspector:v1",
+      "depends_on": [],
+      "evidence_gates": [
+        "inspector"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "inspector",
+      "slice_uuid": "01a27226-ea2a-737c-9e36-df9bb13a7fd1"
+    },
+    {
+      "contract_hash": "contract:bge.ui.panels.projects:v1",
+      "depends_on": [
+        "inspector"
+      ],
+      "evidence_gates": [
+        "projects"
+      ],
+      "evidence_mode": "declared",
+      "intelligence_tick": 0,
+      "slice_id": "projects",
+      "slice_uuid": "01a27226-ea2a-7504-9301-a8ea10ecf0f3"
+    }
+  ],
+  "schema": "warp-bubble-map-v1",
+  "warp_id": "bge.ui.panels"
+}
