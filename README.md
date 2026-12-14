@@ -8,6 +8,7 @@ BasicGameEngine is a C++ game editor and runtime for Windows. The controller con
 Run `BasicGameEngine.exe` to open the workspace. Choose **New level game** for a pressure puzzle or **New Space Rocks** for an arcade game. Use **Tools → Features** to choose which project and panel controls to show.
 
 - [Find the project, scene, motion, color and group controls](docs/bge.ui.workspace.current.md)
+- [Edit an object and choose the right project tools](docs/bge.ui.panels.current.md)
 - [Display applied shortcuts in a separate window](docs/bge.ui.shortcuts.current.md)
 - [Pose a leg in 3D alongside the 2D map](docs/bge.studio.kinematics.current.md)
 

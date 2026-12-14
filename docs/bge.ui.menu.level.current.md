@@ -23,13 +23,15 @@ Double-click BasicGameEngine.exe. The main menu defaults to all installed tools.
 
 ## Make Lumen Vault
 
-1. Select **File → New Level Game**. The first room is already playable. Choose **Blank room** to start with just a player and exit, or keep the example for this walkthrough.
+1. Select **New level game** on the controller or **File → New Level Game**. The first room is already playable. Choose **Blank room** to start with just a player and exit, or keep the example for this walkthrough.
 2. With the map focused, tap **D** twice to highlight the cyan pressure plate. The dotted line points to the door on circuit A. **Pick tile** copies the tile's settings. Right-clicking a tile does the same.
 3. Press **Delete** to remove the plate. Try **Save**. The designer tells you which room has an unmatched door. Press **Undo** or choose **Add → Pressure plate**, set circuit **A** and pressure **Toes**, then click **Place**.
 4. For a second room click **Add room**. This creates a clear path for the final sprint. Use **Save & Play** to save the game under Documents\BasicGameEngine\Games and launch a separate player. To edit the included sample, open it with **File → Open Level Game** and use **Save copy** to keep the original intact.
 5. Press **Enter**, tap **D** twice, then press **E**. Wait for circuit A to show **OPEN**. Walk right through the door, collect the shard and reach the exit. Press **Enter** again and walk right across the second room. At the victory screen, **Enter** replays the whole game.
 
 ![Picking up the toe plate on circuit A](level/level-designer.png)
+
+The placement tool controls which settings appear. **Door** shows the circuit. **Pressure plate** and **Moving plate** also show pressure and timing. Other tiles need no circuit settings.
 
 Use **WASD** or arrows in both windows. In the designer, **0–8** select the tools in Add order, **Space** paints and **Ctrl+Z** or **Ctrl+Y** undo or redo tile edits in the current room. Left-click paints immediately. The Level menu also opens the current project with a placement tool selected.
 

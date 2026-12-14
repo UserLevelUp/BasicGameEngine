@@ -1,3 +1,4 @@
+// consumer: bge.ui.panels.projects
 // defines: bge.ui.menu.new-game
 // consumer: bge.ui.menu.new-game.recipe
 #include "../NewGameIds.h"
@@ -120,6 +121,7 @@ struct Editor {
     bool focusMap=false;
     WNDPROC button=nullptr;
     HFONT heading=nullptr;
+    bool error=false;
 };
 static Editor& State(HWND h) {
     return *reinterpret_cast<Editor*>(GetWindowLongPtrW(h,DWLP_USER));
@@ -179,6 +181,7 @@ static void Draw(const DRAWITEMSTRUCT& item,Editor& editor) {
 }
 static void Toggle(HWND button,Editor& e) {
     const bool ok=e.layout.Toggle();
+    e.error=!ok;
     SetDlgItemTextW(GetParent(button),IDC_GAME_NOTE,ok ?
         L"Layout updated. Press Space again to undo, or Enter to save and play." :
         L"Keep 2 to 6 rocks and leave space between neighboring rocks.");
@@ -262,16 +265,19 @@ static INT_PTR CALLBACK Dialog(HWND h, UINT msg, WPARAM w, LPARAM param) {
         return FALSE;
     }
     if (msg==WM_CLOSE) { EndDialog(h,IDCANCEL); return TRUE; }
-    if (msg!=WM_COMMAND) return FALSE;
+    if (msg!=WM_COMMAND)
+        return PanelStyle::dialogMessage(h,msg,w,param,IDC_GAME_HEADING,IDC_GAME_NOTE,e.error,IDC_GAME_LAYOUT);
     const int id=LOWORD(w);
     if (id==IDCANCEL) { EndDialog(h,id); return TRUE; }
     if (id==IDC_GAME_FOCUS) {
+        e.error=false;
         SetFocus(map);
         SetDlgItemTextW(h,IDC_GAME_NOTE,L"Use A/D or Left/Right to aim. W selects the outer ring, S the inner ring.");
         return TRUE;
     }
     if (id==IDC_GAME_RESET || id==IDC_GAME_FILLED) {
         if (id==IDC_GAME_RESET) {
+            e.error=false;
             e.layout=Layout{Project{}.cells};
             SetDlgItemTextW(h,IDC_GAME_NOTE,L"Default layout restored.");
             SetFocus(map);
@@ -290,7 +296,9 @@ static INT_PTR CALLBACK Dialog(HWND h, UINT msg, WPARAM w, LPARAM param) {
     next.cells=e.layout.cells;
     std::wstring error;
     if (!Save(e.doc,next,error)) {
+        e.error=true;
         SetDlgItemTextW(h,IDC_GAME_NOTE,error.c_str());
+        if (!next.Valid()) PanelStyle::selectText(h,IDC_GAME_TITLE);
         return TRUE;
     }
     current=e.doc;

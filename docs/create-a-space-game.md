@@ -6,7 +6,7 @@ Use a build that includes [PR #30](https://github.com/UserLevelUp/BasicGameEngin
 
 ## Build the first wave
 
-1. Choose **File → New Game**. Keep **Orbit Rush** as the title and **Classic** as the rock speed.
+1. Choose **New Space Rocks** on the controller or **File → New Game**. Keep **Orbit Rush** as the title and **Classic** as the rock speed.
 2. Check **Filled shapes** and leave **Include a saucer** checked.
 3. Press **Alt+L** or click **Edit layout**. The gold ring points straight up. The cyan ship shows which way you are aiming.
 4. Tap **D** twice to aim toward two o'clock. Tap **S** to move to the inner ring. Press **Space** once. The counter should read **5 ROCKS**.
